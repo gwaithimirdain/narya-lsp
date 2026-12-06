@@ -1,0 +1,258 @@
+{
+  "name": "narya-lsp",
+  "displayName": "Narya (experimental)",
+  "description": "Step-by-step interactive proving with the Narya proof assistant",
+  "version": "0.0.1",
+  "publisher": "gwaithimirdain",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gwaithimirdain/narya-lsp.git",
+    "directory": "vscode-narya"
+  },
+  "homepage": "https://github.com/gwaithimirdain/narya-lsp#readme",
+  "bugs": {
+    "url": "https://github.com/gwaithimirdain/narya-lsp/issues"
+  },
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:narya"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "narya",
+        "aliases": [
+          "Narya"
+        ],
+        "extensions": [
+          ".ny"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "narya",
+        "scopeName": "source.narya",
+        "path": "./grammar/narya.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "narya.next",
+        "title": "Narya: Process Next Command"
+      },
+      {
+        "command": "narya.undo",
+        "title": "Narya: Undo Last Command"
+      },
+      {
+        "command": "narya.goto",
+        "title": "Narya: Process or Retract to Cursor"
+      },
+      {
+        "command": "narya.processAll",
+        "title": "Narya: Process Whole File"
+      },
+      {
+        "command": "narya.retractAll",
+        "title": "Narya: Retract Whole File"
+      },
+      {
+        "command": "narya.solve",
+        "title": "Narya: Solve Hole"
+      },
+      {
+        "command": "narya.split",
+        "title": "Narya: Split Hole"
+      },
+      {
+        "command": "narya.search",
+        "title": "Narya: Search for Terms That Solve the Hole"
+      },
+      {
+        "command": "narya.echo",
+        "title": "Narya: Normalize Term (echo)"
+      },
+      {
+        "command": "narya.synth",
+        "title": "Narya: Synthesize Type (synth)"
+      },
+      {
+        "command": "narya.showHole",
+        "title": "Narya: Show Hole Context and Type"
+      },
+      {
+        "command": "narya.showAllHoles",
+        "title": "Narya: Show All Open Holes"
+      },
+      {
+        "command": "narya.nextHole",
+        "title": "Narya: Next Hole"
+      },
+      {
+        "command": "narya.prevHole",
+        "title": "Narya: Previous Hole"
+      },
+      {
+        "command": "narya.showPanel",
+        "title": "Narya: Show Info Panel"
+      },
+      {
+        "command": "narya.restart",
+        "title": "Narya: Restart Server"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "narya.next",
+        "key": "ctrl+c ctrl+n",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.undo",
+        "key": "ctrl+c ctrl+u",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.goto",
+        "key": "ctrl+c enter",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.processAll",
+        "key": "ctrl+c ctrl+b",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.retractAll",
+        "key": "ctrl+c ctrl+r",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.solve",
+        "key": "ctrl+c ctrl+space",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.split",
+        "key": "ctrl+c ctrl+y",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.search",
+        "key": "ctrl+c ctrl+a",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.echo",
+        "key": "ctrl+c ;",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.synth",
+        "key": "ctrl+c shift+;",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.showHole",
+        "key": "ctrl+c ,",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.showAllHoles",
+        "key": "ctrl+c ctrl+shift+/",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.nextHole",
+        "key": "ctrl+c ctrl+j",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.prevHole",
+        "key": "ctrl+c ctrl+k",
+        "when": "editorTextFocus && editorLangId == narya"
+      },
+      {
+        "command": "narya.showPanel",
+        "key": "ctrl+c ctrl+o",
+        "when": "editorTextFocus && editorLangId == narya"
+      }
+    ],
+    "colors": [
+      {
+        "id": "narya.processedBackground",
+        "description": "Background of commands that Narya has processed",
+        "defaults": {
+          "dark": "#3fb95026",
+          "light": "#2e9e4f26",
+          "highContrast": "#3fb95040"
+        }
+      },
+      {
+        "id": "narya.holeBackground",
+        "description": "Background of open holes",
+        "defaults": {
+          "dark": "#8a6d0088",
+          "light": "#fff1a8",
+          "highContrast": "#8a6d00"
+        }
+      }
+    ],
+    "configuration": {
+      "title": "Narya",
+      "properties": {
+        "narya.serverPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the narya-lsp server executable. If empty, the server that comes with the extension is used; or, when the extension is run from the repository, the one built there (server/_build/default/bin/server.exe)."
+        },
+        "narya.reformat": {
+          "type": "boolean",
+          "default": true,
+          "description": "Replace each command by Narya's reformatted version of it when it is processed, and insert solving terms reformatted, as ProofGeneral's narya-reformat-commands does."
+        },
+        "narya.parametric": {
+          "type": "boolean",
+          "default": false,
+          "description": "Use parametricity instead of HOTT."
+        },
+        "narya.autoProcess": {
+          "type": "boolean",
+          "default": true,
+          "description": "Process a Narya file whole when it is opened, and again a moment after each edit, so that no command has to be given to check it. Processing writes to the file: holes become editable regions and, with narya.reformat, commands are replaced by their reformatted versions. If false, the file is processed only by the Narya commands."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[narya]": {
+        "editor.semanticHighlighting.enabled": true
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -watch -p .",
+    "test": "npm run compile && node --test out/test/*.test.js",
+    "package": "npm run compile && node scripts/package.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "1.100.0",
+    "@vscode/vsce": "^3.9.2",
+    "typescript": "^5.0.0",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.2.0"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}

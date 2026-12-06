@@ -1,0 +1,3 @@
+(executables
+ (names probe server)
+ (libraries narya_lsp yojson))

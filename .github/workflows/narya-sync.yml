@@ -1,0 +1,108 @@
+# Tells us when narya-lsp is no longer in step with Narya.  Once a week (and when asked) it looks
+# at Narya's latest commit.  If that is not the commit narya-lsp is built against (server/narya-commit),
+# or if narya-lsp does not agree with it, it writes a report (server/narya-sync.py): what is out
+# of step, which copied code has a changed original, and whether narya-lsp still builds and passes
+# its tests against the latest Narya.  The report is an issue, "narya-lsp is behind Narya": opened
+# if there is none, rewritten with a comment when Narya has moved again, and closed once
+# narya-lsp has caught up.
+#
+# GitHub sends the issue to those who watch the repository.  To be sure of a notification, name
+# GitHub users in the repository variable NARYA_SYNC_ASSIGNEES (comma-separated): the issue is
+# assigned to them.
+
+name: Narya sync
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  TITLE: narya-lsp is behind Narya
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch Narya
+        run: git clone -q https://github.com/gwaithimirdain/narya.git "$RUNNER_TEMP/narya"
+      - name: Compare
+        id: compare
+        run: python3 server/narya-sync.py "$RUNNER_TEMP/narya" --report "$RUNNER_TEMP/report.md"
+
+      # Whether narya-lsp, as it is, builds and passes its tests against the latest Narya.
+      - uses: ocaml/setup-ocaml@v3
+        if: steps.compare.outputs.behind != '0'
+        with:
+          ocaml-compiler: "5.3"
+      - uses: actions/setup-node@v4
+        if: steps.compare.outputs.behind != '0'
+        with:
+          node-version: 22
+      - name: Build and test against the latest Narya
+        id: build
+        if: steps.compare.outputs.behind != '0'
+        run: |
+          set +e
+          echo "${{ steps.compare.outputs.latest }}" > server/narya-commit
+          log="$RUNNER_TEMP/build.log"
+          {
+            opam install -y $(cat server/opam-packages) &&
+            opam exec -- sh server/build-native.sh "$RUNNER_TEMP/bin"
+          } > "$log" 2>&1
+          built=$?
+          tested=1
+          if [ $built = 0 ]; then
+            (cd vscode-narya && npm ci && npm run compile && node --test --test-reporter=spec out/test/*.test.js) > "$log" 2>&1
+            tested=$?
+          fi
+          {
+            echo
+            echo "## Build and tests against the latest Narya"
+            echo
+            if [ $built != 0 ]; then
+              echo "**The server does not build** against the latest Narya. The end of the log:"
+            elif [ $tested != 0 ]; then
+              echo "The server builds against the latest Narya, but **the tests fail**. The end of the log:"
+            else
+              echo "The server builds against the latest Narya, and the tests pass."
+            fi
+            if [ $built != 0 ] || [ $tested != 0 ]; then
+              echo
+              echo '```text'
+              tail -n 60 "$log" | sed 's/\x1b\[[0-9;]*m//g'
+              echo '```'
+            fi
+            echo
+            echo "[The run that wrote this]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+          } >> "$RUNNER_TEMP/report.md"
+
+      - name: Open, rewrite or close the issue
+        env:
+          BEHIND: ${{ steps.compare.outputs.behind }}
+          OUT_OF_STEP: ${{ steps.compare.outputs.out_of_step }}
+          LATEST: ${{ steps.compare.outputs.latest }}
+          ASSIGNEES: ${{ vars.NARYA_SYNC_ASSIGNEES }}
+        run: |
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          # What the report is about, so that the same one is not sent twice.
+          marker="<!-- narya-sync $LATEST $OUT_OF_STEP -->"
+          echo "$marker" >> "$RUNNER_TEMP/report.md"
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" --json number,title \
+            --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
+          if [ "$BEHIND" = 0 ] && [ "$OUT_OF_STEP" = 0 ]; then
+            if [ -n "$issue" ]; then
+              gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "narya-lsp is in step with Narya again."
+            fi
+          elif [ -z "$issue" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/report.md" ${ASSIGNEES:+--assignee "$ASSIGNEES"}
+          elif ! gh issue view "$issue" --repo "$GITHUB_REPOSITORY" --json body --jq .body | grep -qF -- "$marker"; then
+            gh issue edit "$issue" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/report.md"
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body "Narya has moved again, to ${LATEST:0:8}: the report above is rewritten."
+          fi

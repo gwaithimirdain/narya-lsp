@@ -1,0 +1,25 @@
+# OCaml / dune
+_build/
+*.install
+_opam/
+*.nyo
+
+# Narya's source, fetched by server/build-native.sh
+/server/narya/
+
+# Node / VS Code extension
+node_modules/
+out/
+dist/
+*.vsix
+
+# Editors
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+*~
+.#*
+
+# The server and the licence that are copied into the extension to package it
+/vscode-narya/bin/
+/vscode-narya/LICENSE

@@ -1,0 +1,3 @@
+# Every text file is checked out with Unix line endings, on Windows too: a shell script with
+# Windows line endings does not run, and the example files are compared with what Narya prints.
+* text=auto eol=lf

@@ -1,0 +1,22 @@
+; `dune build --profile static` links the executables statically, so that the server runs on a
+; machine that has neither OCaml nor gmp.  Only meant for a musl system: see static/Dockerfile.
+; Without -no-pie, Alpine's gcc makes a static position-independent executable, and OCaml 5.3's
+; native code crashes in one as soon as it starts.
+
+; `dune build --profile static-mingw` does the same on Windows, with the mingw-w64 compiler, so
+; that the server does not need gmp's DLL.  There OCaml links through flexlink, which does not
+; know -static itself: "-link" makes it pass the option on to gcc.  (On macOS nothing can be linked statically against
+; the system's libraries; see ../.github/workflows/build.yml for how gmp is.)
+
+; Narya's own source, when build-native.sh has fetched it: its libraries are then built from
+; there, and nothing else of it is.
+
+(vendored_dirs narya)
+
+(env
+ (static
+  (link_flags
+   (-ccopt -static -ccopt -no-pie)))
+ (static-mingw
+  (link_flags
+   (-ccopt "-link -static"))))

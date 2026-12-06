@@ -1,0 +1,17 @@
+(library
+ (name narya_lsp)
+ (libraries
+  narya.util
+  narya.modal
+  narya.core
+  narya.parser
+  narya.top
+  narya.hott
+  asai
+  fmlib_parse
+  pprint
+  yojson
+  lsp
+  jsonrpc
+  unix
+  threads.posix))

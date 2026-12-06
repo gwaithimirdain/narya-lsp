@@ -1,0 +1,1 @@
+dune lsp.1.23.1 yojson.3.0.0 asai.0.3.1 fmlib_parse.0.6.2 pprint.20230830 zarith.1.14 bwd algaeff yuujinchou fileutils uutf ppx_blob
