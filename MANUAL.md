@@ -78,9 +78,9 @@ hole with it. Each suggestion has been checked against the goal.
 | recursive | A call of the definition itself on something smaller |
 | match | A match on a variable of the context |
 
-A recursive call replaces one or more arguments by a variable that a match bound (`plus m k` in
-the `suc. k` branch) or, inside a copattern match, by a field of the argument
-(`map A B f (s .tail)`).
+A recursive call has the arguments that the definition has at the hole, with one or more replaced
+by a part of it that a match uncovered (`plus m k` in the `suc. k` branch) or, inside a copattern
+match, by a field of it (`map A B f (s .tail)`).
 
 ## Search
 

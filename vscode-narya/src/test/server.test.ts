@@ -1067,6 +1067,38 @@ withServer("the fields of what is in the context are suggested, and a search use
   assert.equal(solved.ok, true, JSON.stringify(solved.diagnostics));
 });
 
+withServer("a variable that a pattern gives its own name again is suggested under it", async (lsp) => {
+  const doc = await lsp.open(
+    [
+      "def ℕ : Type ≔ data [ zero. | suc. (_ : ℕ) ]",
+      "axiom B : Type",
+      // The goal shows m′ : ℕ (not in scope) and m ≔ m′ : ℕ.
+      "def same (n m : ℕ) : ℕ ≔ match n, m [ zero., k ↦ zero. | suc. n, m ↦ ? ]",
+      "def single (n : ℕ) (b : B) : B ≔ match n, b [ zero., b ↦ b | suc. n, b ↦ ? ]",
+      // A second name for a variable that still has its own is not suggested beside it.
+      "def other (n m : ℕ) : ℕ ≔ match n, m [ zero., k ↦ ? | suc. n, m ↦ zero. ]",
+      "def twice (n : ℕ) : ℕ ≔ let n : ℕ ≔ n in let k : ℕ ≔ n in ?",
+      // Nor is one with a value of another kind.
+      "def value (n : ℕ) : ℕ ≔ let n : ℕ ≔ suc. n in ?",
+    ].join("\n\n"),
+  );
+  const steps = await doc.execAll();
+  assert.ok(steps.every((r) => r.ok), JSON.stringify(steps.map((r) => r.diagnostics)));
+  const holeOf = (start: string) => steps.find((r) => doc.slice(r.range).startsWith(start))!.holes[0].number;
+  const terms = async (start: string, kind: string) =>
+    (await doc.narya.suggest(holeOf(start))).filter((s) => s.kind === kind).map((s) => s.term);
+  assert.deepEqual((await terms("def same", "context")).sort(), ["m", "n"]);
+  assert.deepEqual(await terms("def single", "context"), ["b"]);
+  assert.deepEqual(await terms("def other", "context"), ["m"]);
+  assert.deepEqual(await terms("def twice", "context"), ["n"]);
+  assert.deepEqual(await terms("def value", "context"), []);
+  // What is suggested solves the hole, the match on m too.
+  const match = (await terms("def same", "match")).find((t) => t.startsWith("match m "));
+  assert.ok(match);
+  const solved = await doc.narya.command(`solve ${holeOf("def same")} 0 := ${match}`);
+  assert.ok(solved.ok, JSON.stringify(solved.diagnostics));
+});
+
 withServer("recursive and corecursive calls on something smaller are suggested", async (lsp) => {
   const doc = await lsp.open(
     [
@@ -1086,6 +1118,10 @@ withServer("recursive and corecursive calls on something smaller are suggested",
       "and odd (n : ℕ) : Type ≔ match n [ zero. ↦ ℕ | suc. k ↦ ℕ ]",
       "def ∞eta (A : Type) (s : Stream A) : Stream A ≔ [ .head ↦ s .head | .tail ↦ ∞eta A (s .tail) ]",
       "def bisim (A : Type) (s : Stream A) : Id (Stream A) s (∞eta A s) ≔ [ .head ⤇ refl (s .head) | .tail ⤇ ? ]",
+      "def first (n m : ℕ) : ℕ ≔ match n [ zero. ↦ m | suc. k ↦ ? ]",
+      "def again (n m : ℕ) : ℕ ≔ match n, m [ zero., k ↦ k | suc. n, m ↦ ? ]",
+      "def nested (n m : ℕ) : ℕ ≔ match n [ zero. ↦ m | suc. k ↦ match m [ zero. ↦ k | suc. k ↦ ? ] ]",
+      "def later (n m : ℕ) : ℕ → ℕ ≔ match n, m [ zero., k ↦ x ↦ x | suc. n, m ↦ x ↦ ? ]",
     ].join("\n"),
   );
   const steps = await doc.execAll();
@@ -1114,8 +1150,58 @@ withServer("recursive and corecursive calls on something smaller are suggested",
   // The other constant of a mutual definition as well.
   assert.deepEqual(await of("def even"), ["even k", "odd k"]);
   assert.deepEqual(await of("def bisim"), ["bisim A (s .tail)"]);
+  // The arguments are in the order of the definition, although the goal shows n after m, also
+  // where the pattern gives the arguments their own names again, and with one more bound later.
+  assert.deepEqual(await of("def first"), ["first k m"]);
+  assert.deepEqual(await of("def again"), ["again n m"]);
+  assert.deepEqual(await of("def later"), ["later n m x"]);
+  // The first k is shadowed by the second, so only m has something smaller that can be written.
+  assert.deepEqual(await of("def nested"), ["nested n k"]);
   const solved = await doc.narya.command(`solve ${tail} 0 := map A B f (s .tail)`);
   assert.equal(solved.ok, true, JSON.stringify(solved.diagnostics));
+});
+
+withServer("the arguments of a recursive call are those that the definition has at the hole", async (lsp) => {
+  const doc = await lsp.open(
+    [
+      "def ℕ : Type ≔ data [ zero. | suc. (n : ℕ) ]",
+      // Patterns that name an argument again (x), and an argument that comes after them (p).
+      "def renamed (n m : ℕ) : ℕ → ℕ ≔ match n, m [ x, zero. ↦ p ↦ p | x, suc. y ↦ p ↦ ? ]",
+      // An argument that has lost its name is written as what it is.
+      "def ack (m n : ℕ) : ℕ ≔ match m, n [ zero., n ↦ suc. n | suc. m, zero. ↦ m | suc. m, suc. n ↦ ? ]",
+      // Everything inside the constructor is smaller.
+      "def fib (n : ℕ) : ℕ ≔ match n [ zero. ↦ zero. | suc. zero. ↦ n | suc. (suc. k) ↦ ? ]",
+      // Other variables, bound before the match or by the way, are not arguments.
+      "def local (n m : ℕ) : ℕ ≔ let z : ℕ ≔ zero. in match m [ zero. ↦ n | suc. k ↦ suc. ? ]",
+      // A match inside a term, which is not a part of the definition's case tree.
+      "def inside (n m : ℕ) : ℕ ≔ suc. (match m [ zero. ↦ n | suc. k ↦ suc. ? ])",
+      "def bound (n m : ℕ) : ℕ ≔ let z : ℕ ≔ match m [ zero. ↦ n | suc. k ↦ ? ] in z",
+      // Two arguments with the same value.
+      "def equal (a b c : ℕ) : ℕ ≔ match a, b, c [ zero., zero., suc. k ↦ ? | zero., zero., zero. ↦ a | zero., suc. b, c ↦ b | suc. a, b, c ↦ a ]",
+    ].join("\n"),
+  );
+  const steps = await doc.execAll();
+  assert.deepEqual(
+    steps.filter((r) => !r.ok),
+    [],
+  );
+  const holeOf = (start: string) => steps.find((r) => doc.slice(r.range).startsWith(start))!.holes[0].number;
+  const calls = async (hole: number) => (await doc.narya.suggest(hole)).filter((s) => s.kind === "recursive").map((s) => s.term);
+  const of = async (start: string) => calls(holeOf(start));
+  assert.deepEqual(await of("def renamed"), ["renamed n y p"]);
+  assert.deepEqual((await of("def ack")).sort(), ["ack (suc. m) n", "ack m (suc. n)", "ack m n"]);
+  assert.deepEqual((await of("def fib")).sort(), ["fib (suc. k)", "fib k"]);
+  assert.deepEqual(await of("def local"), ["local n k"]);
+  assert.deepEqual(await of("def inside"), ["inside n k"]);
+  assert.deepEqual(await of("def bound"), ["bound n k"]);
+  assert.deepEqual(await of("def equal"), ["equal a b k"]);
+  // A hole in the solution of one, inside a term and in a match there.
+  const solved = await doc.narya.command(`solve ${holeOf("def local")} 0 := suc. ?`);
+  assert.ok(solved.ok, JSON.stringify(solved.diagnostics));
+  assert.deepEqual(await calls(solved.holes[0].number), ["local n k"]);
+  const split = await doc.narya.command(`solve ${solved.holes[0].number} 0 := match n [ zero. ↦ k | suc. j ↦ ? ]`);
+  assert.ok(split.ok, JSON.stringify(split.diagnostics));
+  assert.deepEqual((await calls(split.holes[0].number)).sort(), ["local j k", "local j m", "local n k"]);
 });
 
 withServer("a search is directed by types, without missing what only computing shows", async (lsp) => {
