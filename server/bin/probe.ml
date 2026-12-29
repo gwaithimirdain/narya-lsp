@@ -8,18 +8,21 @@
 
 open Narya_lsp
 
-let usage = "probe [--parametric] [--recheck-from K] FILE.ny [-- NARYA-OPTION...]"
+let usage = "probe [--recheck-from K] FILE.ny [-- NARYA-OPTION...]"
 let print json = print_endline (Yojson.Safe.to_string json)
 
+(* Narya runs its own executable, which is this one, to work out the fibrancy of a type theory that
+   it has no precompiled one for.  Then this does that, and exits. *)
+let () = Hott.child ()
+
 let () =
-  let recheck_from = ref None and file = ref None and parametric = ref false in
+  let recheck_from = ref None and file = ref None in
   let options = ref [] in
   Arg.parse
     [
       ( "--recheck-from",
         Arg.Int (fun k -> recheck_from := Some k),
         "K  Undo back to command K and replay" );
-      ("--parametric", Arg.Set parametric, " Use parametricity instead of HOTT");
       ( "--",
         Arg.Rest (fun o -> options := o :: !options),
         "OPTIONS  Narya's own options for the type theory, as on a narya-prog-args line" );
@@ -65,7 +68,7 @@ let () =
   (* Run in the file's directory, as the editor starts the server there, so that imports resolve. *)
   Sys.chdir (Filename.dirname file);
   Result.iter_error failwith
-  @@ Session.setup ~args:((if !parametric then [ "-parametric" ] else []) @ List.rev !options)
+  @@ Session.setup ~args:(List.rev !options)
   @@ fun () ->
   run ~pass:1 0 0;
   match !recheck_from with

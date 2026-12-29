@@ -135,8 +135,18 @@ taken for it.
 
 ## Type theories
 
-HOTT is the default. A file that needs other options names them on its first line, as for
-ProofGeneral:
+HOTT is the default. A file that needs another type theory says so with an `option` command,
+before any other command:
+
+```text
+option parametric p (rel, Br) ≔ 2
+```
+
+Narya fixes the type theory once, so when this command is changed, added or removed, the
+extension starts Narya afresh for the file.
+
+Narya's command-line options can be given on the first line, as for ProofGeneral. For the type
+theory Narya has deprecated them in favour of `option`; if a file has both, they must agree.
 
 ```text
 {` -*- narya-prog-args: ("-proofgeneral" "-parametric" "-direction" "p,rel,Br") -*- `}
@@ -160,7 +170,6 @@ option that is not supported is reported in the panel.
 | --- | --- | --- |
 | `narya.autoProcess` | on | Process a file when it is opened and after each edit |
 | `narya.reformat` | on | Reformat each command as it is processed |
-| `narya.parametric` | off | Use parametricity instead of HOTT, for files without a `narya-prog-args` line |
 | `narya.serverPath` | empty | Path to another server executable; needs a window reload |
 
 "Narya: Restart Server" stops the server process of the current file, also during a long

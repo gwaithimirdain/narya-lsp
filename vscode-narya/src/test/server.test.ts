@@ -121,12 +121,11 @@ class Lsp {
     this.conn.listen();
   }
 
-  async initialize(options: object = {}) {
+  async initialize() {
     const result = await this.conn.sendRequest<{ capabilities: Record<string, unknown> }>("initialize", {
       processId: process.pid,
       rootUri: null,
       capabilities: {},
-      initializationOptions: options,
     });
     await this.conn.sendNotification("initialized", {});
     return result;
@@ -161,11 +160,11 @@ function samePath(file: string): string {
 }
 
 /** Run a test against a fresh, initialized server. */
-function withServer(name: string, body: (lsp: Lsp) => Promise<void>, options: object = {}, skipIt: string | false = skip) {
+function withServer(name: string, body: (lsp: Lsp) => Promise<void>, skipIt: string | false = skip) {
   test(name, { skip: skipIt }, async () => {
     const lsp = new Lsp();
     try {
-      await lsp.initialize(options);
+      await lsp.initialize();
       await body(lsp);
     } finally {
       await lsp.stop();
@@ -411,20 +410,43 @@ withServer("the fibrancy fields of identity types exist, since the worker instal
   assert.match(transported.output, /:\s*B/);
 });
 
-withServer(
-  "with the parametric option, workers use parametricity instead of HOTT",
-  async (lsp) => {
-    const doc = await lsp.open("");
-    for (const text of ["axiom B : Type", "axiom b : B"]) assert.equal((await doc.narya.command(text)).ok, true);
-    assert.equal((await doc.narya.command("echo refl B .trr b")).ok, false);
-    // The setting can change; it applies to workers started afterwards.
-    await lsp.conn.sendNotification("workspace/didChangeConfiguration", { settings: { narya: { parametric: false } } });
-    const other = await lsp.open("");
-    for (const text of ["axiom B : Type", "axiom b : B"]) assert.equal((await other.narya.command(text)).ok, true);
-    assert.equal((await other.narya.command("echo refl B .trr b")).ok, true);
-  },
-  { parametric: true },
-);
+withServer("an option command fixes the type theory, until the session is restarted", async (lsp) => {
+  const text = "option parametric p (rel, Br) ≔ 2\n\naxiom B : Type\n\naxiom b : B\n\necho rel b\n";
+  const doc = await lsp.open(text);
+  const all = async () => (await doc.execAll()).map((r) => r.ok);
+  const steps = await doc.execAll();
+  assert.deepEqual(
+    steps.map((r) => r.ok),
+    [true, true, true, true],
+    JSON.stringify(steps.map((r) => r.diagnostics)),
+  );
+  assert.match(steps[3].output, /Br B b b/);
+  // The command makes no instant, and undoing does not take it back, so it cannot be run again.
+  assert.equal(steps[0].instantAfter, steps[0].instantBefore);
+  await doc.narya.undoTo(steps[0].instantBefore);
+  const again = await doc.exec(doc.position(0));
+  assert.ok(!again.eof && !("parseError" in again) && !again.ok);
+  assert.equal(again.diagnostics[0].code, "E2323");
+  // That is why the client restarts the session then.
+  await doc.narya.restart();
+  assert.deepEqual(await all(), [true, true, true, true]);
+  // Another document has a type theory of its own: HOTT alone.
+  const other = await lsp.open(text.slice(text.indexOf("axiom")));
+  assert.deepEqual(
+    (await other.execAll()).map((r) => r.ok),
+    [true, true, false],
+  );
+});
+
+withServer("a type theory that Narya has not precompiled is worked out by the server itself", async (lsp) => {
+  const doc = await lsp.open("option parametric q (qrel, Qr) ≔ 3 and parametric r ≔ 1\n\naxiom B : Type\n\naxiom b : B\n\necho qrel b\n");
+  const steps = await doc.execAll();
+  assert.deepEqual(
+    steps.map((r) => r.ok),
+    [true, true, true, true],
+    JSON.stringify(steps.map((r) => r.diagnostics)),
+  );
+});
 
 // ---- where parse errors are shown ----
 
@@ -734,7 +756,7 @@ withServer("a worker that dies is reported, and the next request starts a new on
   assert.equal((await doc.narya.command("echo A")).ok, false);
   const [again] = await doc.execAll();
   assert.equal(again.ok, true);
-}, {}, skip || noSignals);
+}, skip || noSignals);
 
 withServer("a worker that is stuck can be restarted, and holds up no other document", async (lsp) => {
   const stuck = await lsp.open("axiom A : Type\n");
@@ -752,21 +774,21 @@ withServer("a worker that is stuck can be restarted, and holds up no other docum
   // Restarting is asked for, so it is not reported as a worker that stopped on its own.
   await stuck.diagnostics();
   assert.deepEqual(lsp.exited, []);
-}, {}, skip || noSignals);
+}, skip || noSignals);
 
 // ---- Narya's options ----
 
 const progArgs = (...args: string[]) => `{\` -*- narya-prog-args: (${args.map((a) => `"${a}"`).join(" ")}) -*- \`}\n\n`;
-// With the default direction names, "ap" is the name of a degeneracy, and there is no direction "p".
-const needsDirection = "def ap (A : Type) : Type ≔ A\n\ndef isFibrant (A : Type) : Type ≔ codata [ x .trr.p : A.0 → A.1 ]\n";
+// Bridge types are there only with a direction of parametricity that names them.
+const needsDirection = "axiom B : Type\n\ndef bridges : Type ≔ (b : B) → Br B b b\n";
 
 withServer("a file's narya-prog-args line sets the options of its worker, as in ProofGeneral", async (lsp) => {
   const plain = await lsp.open(needsDirection);
   assert.deepEqual(
     (await plain.execAll()).map((r) => [r.ok, r.diagnostics[0]?.code]),
     [
-      [false, "E2101"],
-      [false, "E0203"],
+      [true, "I0001"],
+      [false, "E0300"],
     ],
   );
   const doc = await lsp.open(progArgs("-proofgeneral", "-parametric", "-direction", "p,rel,Br") + needsDirection);
@@ -776,19 +798,18 @@ withServer("a file's narya-prog-args line sets the options of its worker, as in 
     [true, true],
     JSON.stringify(steps.map((r) => r.diagnostics)),
   );
-  // -parametric is in effect too: identity types have no fibrancy fields.
-  await doc.narya.command("axiom B : Type");
+  // The direction is there beside that of HOTT.
   await doc.narya.command("axiom b : B");
-  assert.equal((await doc.narya.command("echo rel B .trr b")).ok, false);
   assert.equal((await doc.narya.command("echo rel b")).ok, true);
+  assert.equal((await doc.narya.command("echo refl b")).ok, true);
 });
 
 withServer("the options are read again when the session is restarted", async (lsp) => {
   const doc = await lsp.open(needsDirection);
-  assert.equal((await doc.execAll())[0].ok, false);
+  assert.equal((await doc.execAll())[1].ok, false);
   await doc.edit(0, 0, progArgs("-proofgeneral", "-parametric", "-direction", "p,rel,Br"));
   // The worker that is running keeps the options it was started with.
-  assert.equal((await doc.execAll())[0].ok, false);
+  assert.equal((await doc.execAll())[1].ok, false);
   await doc.narya.restart();
   assert.deepEqual(
     (await doc.execAll()).map((r) => r.ok),
@@ -817,7 +838,9 @@ withServer("an option that is not supported, or not valid, is reported, not igno
   assert.deepEqual(lsp.exited, []);
   // Narya's own checks on combinations of options are made too.
   const invalid = await lsp.open(progArgs("-proofgeneral", "-discrete-coreflector") + "axiom A : Type\n");
-  await assert.rejects(invalid.exec(invalid.position(0)), /-discrete-coreflector requires -parametric/);
+  await assert.rejects(invalid.exec(invalid.position(0)), /the discrete coreflector mode theory requires 'option parametric'/);
+  const nameless = await lsp.open(progArgs("-proofgeneral", "-parametric") + "axiom A : Type\n");
+  await assert.rejects(nameless.exec(nameless.position(0)), /-parametric requires -direction/);
 });
 
 withServer("the options for how Narya displays terms are taken too", async (lsp) => {
@@ -851,7 +874,7 @@ withServer("the options for how Narya displays terms are taken too", async (lsp)
 
 withServer("the mode theories are available, with their modalities", async (lsp) => {
   const text = "def const (A :♭| Type) (a : A) : A ≔ a\n";
-  const doc = await lsp.open(progArgs("-proofgeneral", "-parametric", "-discrete-coreflector") + text);
+  const doc = await lsp.open(progArgs("-proofgeneral", "-parametric", "-direction", "p,rel,Br", "-discrete-coreflector") + text);
   const steps = await doc.execAll();
   assert.deepEqual(
     steps.map((r) => r.ok),

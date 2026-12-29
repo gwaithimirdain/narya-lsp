@@ -220,11 +220,6 @@
           "default": true,
           "description": "Replace each command by Narya's reformatted version of it when it is processed, and insert solving terms reformatted, as ProofGeneral's narya-reformat-commands does."
         },
-        "narya.parametric": {
-          "type": "boolean",
-          "default": false,
-          "description": "Use parametricity instead of HOTT."
-        },
         "narya.autoProcess": {
           "type": "boolean",
           "default": true,

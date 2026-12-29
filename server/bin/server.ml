@@ -4,6 +4,10 @@
 
 open Narya_lsp
 
+(* Narya runs its own executable, which is this one, to work out the fibrancy of a type theory that
+   it has no precompiled one for.  Then this does that, and exits. *)
+let () = Hott.child ()
+
 let () =
   let worker = ref false in
   let cwd = ref None in

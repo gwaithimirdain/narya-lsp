@@ -64,37 +64,7 @@ OPTIONS_NOT_TAKEN = {
 TERM_KEYWORDS = {"let", "rec", "only", "lock", "key", "in", "and", "match", "return", "sig", "data", "codata", "_"}
 
 # The libraries that are part of Narya, or of OCaml: not opam packages to install.
-NOT_PACKAGES = {"util", "dim", "modal", "core", "parser", "top", "io", "hott", "unix", "threads.posix"}
-
-
-def narya_mode_theories(narya_ml):
-    """Each option that selects a mode theory: what it installs and what it requires."""
-    theories = {}
-    for m in re.finditer(r'\(\s*"(-[a-z-]+)",\s*(?:Arg\.)?Unit\s*\(fun \(\) ->(.*?)\),\s*"', narya_ml, re.S):
-        name, body = m.group(1), m.group(2)
-        install = re.search(r"install_mode_theory :=\s*(.*?);", body, re.S)
-        if not install:
-            continue
-        install = re.sub(r" : [A-Za-z_.]+\)", ")", re.sub(r"\s+", " ", install.group(1)))
-        external = re.search(r"external_ok := `(\w+)", body)
-        theories[name] = (
-            install,
-            "hott_forbidden :=" in body,
-            external.group(1) if external else "None",
-            "arity_ok := `One" in body,
-        )
-    return theories
-
-
-def our_mode_theories(options_ml):
-    entry = r"\{\s*install = (.*?);\s*parametric = (\w+);\s*external_ok = `(\w+);\s*arity_one = (\w+);"
-    theories = {}
-    for m in re.finditer(r'\(\s*"(-[a-z-]+)",\s*' + entry, options_ml, re.S):
-        theories[m.group(1)] = (re.sub(r"\s+", " ", m.group(2)), m.group(3) == "true", m.group(4), m.group(5) == "true")
-    dtt = re.search(r"let dtt =\s*" + entry, options_ml, re.S)
-    if dtt:
-        theories["-dtt"] = (re.sub(r"\s+", " ", dtt.group(1)), dtt.group(2) == "true", dtt.group(3), dtt.group(4) == "true")
-    return theories
+NOT_PACKAGES = {"util", "dim", "modal", "core", "parser", "top", "io", "bootstrap", "hott", "str", "unix", "threads.posix"}
 
 
 def check_options(narya, rev):
@@ -112,12 +82,6 @@ def check_options(narya, rev):
         problems.append(f"`server/lib/options.ml` takes the option `{flag}`, which Narya no longer has.")
     for flag in sorted(OPTIONS_NOT_TAKEN - theirs):
         problems.append(f"`{flag}` is listed in `server/narya-sync.py` as an option that is left out on purpose, but Narya no longer has it.")
-    there, here = narya_mode_theories(narya_ml), our_mode_theories(options_ml)
-    fields = ("what it installs", "whether it requires -parametric", "whether it allows -external", "whether it requires -arity 1")
-    for name in sorted(set(there) & set(here)):
-        for field, a, b in zip(fields, there[name], here[name]):
-            if a != b:
-                problems.append(f"The mode theory `{name}` differs in {field}: Narya has `{a}`, `server/lib/options.ml` has `{b}`.")
     return problems
 
 
@@ -194,10 +158,16 @@ COPIED = [
         "the checks at the end of `configure` in `server/lib/options.ml`",
     ),
     (
+        "bin/narya.ml",
+        "the options that select a mode theory",
+        between("let theory_flags =", "let speclist ="),
+        "`mode_theories` in `server/lib/options.ml`",
+    ),
+    (
         "lib/top/top.ml",
-        "the flags and how Narya starts (up to `run_top`'s main handler)",
-        between("(* Global flags", "(* We have to put the main Reporter.run"),
-        "`setup` in `server/lib/session.ml` and the flags that `server/lib/options.ml` sets",
+        "the flags and how Narya starts (up to where `run_top` loads files)",
+        between("(* Global flags", "    let top_files ="),
+        "`setup` in `server/lib/session.ml`, the end of `configure` in `server/lib/options.ml` and the flags that `server/lib/options.ml` sets",
     ),
 ]
 
@@ -206,6 +176,7 @@ COPIED = [
 FOLLOWED = [
     ("bin/narya.ml", "`server/lib/options.ml` (the options) and `collecting` in `server/lib/session.ml` (how errors are handled around a command)"),
     ("lib/parser/command.ml", "`server/lib/session.ml`: `execute`, `attempt`, `split`, and what is read from the output of `show hole`"),
+    ("lib/top/execute.ml", "`server/lib/session.ml`: `exec_at`, `command` and `keep_failed` (how the type theory is fixed before a command is parsed, and how a source is executed)"),
     ("lib/parser/lexer.ml", "`server/lib/parse_errors.ml`, which knows Narya's comments, and `command_keywords`"),
     ("lib/parser/print.ml", "`vscode-narya/src/reformat.ts`, which reads the holes that Narya prints as `⁇N¿ʔ`"),
     ("proofgeneral/narya-syntax.el", "`vscode-narya/grammar/generate.py` and `vscode-narya/src/highlight.ts`: the highlighting rules"),
@@ -273,7 +244,7 @@ def main():
         r.append("These were compared with the latest commit and do not agree with it.\n")
         r += [f"- {p}" for p in out_of_step]
     else:
-        r.append("Nothing: the options, the mode theories, the commands and the packages agree with the latest commit.")
+        r.append("Nothing: the options, the commands and the packages agree with the latest commit.")
 
     if behind:
         r.append("\n## Copied code whose original changed\n")

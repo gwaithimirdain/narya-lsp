@@ -261,9 +261,6 @@ async function startClient(): Promise<LanguageClient> {
     {
       documentSelector: [{ language: "narya" }],
       outputChannel: log,
-      // Workers are started with the "parametric" setting current at the time.
-      initializationOptions: { parametric: config().get<boolean>("parametric") ?? false },
-      synchronize: { configurationSection: "narya" },
     },
   );
   c.onNotification(Method.workerExited, (e: WorkerExited) => {

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run the probe on a Narya file and print its results in a readable form, one line per command.
-# Usage: ./probe.sh [--parametric] [--recheck-from K] FILE.ny
+# Usage: ./probe.sh [--recheck-from K] FILE.ny [-- NARYA-OPTION...]
 set -e
 root="$(cd "$(dirname "$0")" && pwd)"
 # Build and run from the server directory, but leave the working directory alone so that relative

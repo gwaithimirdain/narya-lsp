@@ -1,6 +1,8 @@
 (* Driving Narya as a library one command at a time, the way ProofGeneral does over a pipe, but
    with structured results.  Shared by the probe and the server. *)
 
+(* Narya's Core has an Options of its own. *)
+module Lsp_options = Options
 open Core
 
 (* A diagnostic, flattened to what an editor needs.  Ranges are byte offsets.  [hole] is the name of
@@ -91,19 +93,20 @@ let diag_json d : Yojson.Safe.t =
         | None -> `Null );
     ]
 
-(* Run when Narya has started, before any command: see [builtins]. *)
-let at_start : (unit -> unit) ref = ref (fun () -> ())
+(* What Narya defined for itself when the type theory was fixed, once it is: see [builtins]. *)
+let theory_names : Parser.Scope.trie option ref = ref None
 let current_instant () = Origin.Origin.to_string (Origin.Origin.current ())
 
-(* Install the mode theory, as narya's own main does (without one there are no universes, and
-   every file fails with "unbound variable: Type"), and start Narya in interactive mode with hole
-   numbers displayed, as in ProofGeneral mode.  [args] are Narya's command-line options for the
-   type theory (see options.ml); if they are not valid, nothing is run. *)
+(* Start Narya in interactive mode with hole numbers displayed, as in ProofGeneral mode.  [args]
+   are Narya's command-line options (see options.ml); if they are not valid, nothing is run.
+
+   The type theory is not installed here.  Narya fixes it at the first command that depends on
+   it: from the "option" command of the document, if that came first, or else from [args] or the
+   defaults (see [before_theory]).  Until then there are no universes. *)
 let setup ~(args : string list) (f : unit -> unit) : (unit, string) Result.t =
-  match Options.configure args with
+  match Lsp_options.configure args with
   | Error msg -> Error msg
-  | Ok install ->
-      install ();
+  | Ok () -> (
       (* The editor checks files that may be unsaved or half-edited, so don't leave compiled
          versions of them (or of what they import) on disk.  Existing compiled files are still
          loaded. *)
@@ -111,7 +114,12 @@ let setup ~(args : string list) (f : unit -> unit) : (unit, string) Result.t =
       (* Narya checks the options once more as it starts, those that only it can check (the names
          given to -variables, say), and reports what is wrong on stderr. *)
       match
-        Top.run_top ~install_hott:Hott.install (fun () ->
+        Top.run_top
+          ~install_hott:(fun () ->
+            let names = Hott.install () in
+            theory_names := Some names;
+            names)
+          (fun () ->
             (* Narya names the variables it has to invent (those of the term that split proposes,
                say) 𝑥, 𝑦, ...: letters that cannot be typed.  That term goes into the user's file,
                so use plain ones, unless the file names its own with -variables; Narya still keeps
@@ -123,11 +131,10 @@ let setup ~(args : string list) (f : unit -> unit) : (unit, string) Result.t =
                   variables =
                     (if !Top.variables = None then [ "x"; "y"; "z"; "w"; "u"; "v" ] else s.variables);
                 });
-            !at_start ();
             f ())
       with
       | () -> Ok ()
-      | exception Top.Exit -> Error "Narya does not accept them"
+      | exception Top.Exit -> Error "Narya does not accept them")
 
 (* Run [f] and return what echo, synth and about output during it.  By default Narya prints that
    to stdout, which would corrupt the JSON stream of a server talking over stdio, so we collect it
@@ -249,7 +256,7 @@ let result_fields ~before ~after r : (string * Yojson.Safe.t) list =
 (* Run a complete command given as a string, as ProofGeneral does for solve, split, echo and
    synth.  Returns the instants before and after it. *)
 let command (text : string) : (string * string * result, diag) Result.t =
-  match collecting (fun () -> Parser.Command.parse_single text) with
+  match collecting (fun () -> Top.Execute.parse_interactive text) with
   | Error d, _ -> Error d
   | Ok (_, None), _ ->
       Error
@@ -262,7 +269,7 @@ let command (text : string) : (string * string * result, diag) Result.t =
           related = None;
           file = None;
         }
-  | Ok (_, Some cmd), _ ->
+  | Ok (_, Some { value = cmd; _ }), _ ->
       let before = current_instant () in
       let r = execute cmd in
       Ok (before, current_instant (), r)
@@ -605,8 +612,8 @@ let open_hole_numbers () : int list =
    Solve case of Parser.Command.execute, and has to be kept in line with it. *)
 let attempt ~(synth : bool) (hole : int) (term : string) : goal list option =
   let checked () =
-    match Parser.Command.parse_single (Printf.sprintf "solve %d 0 := %s" hole term) with
-    | _, Some (Parser.Command.Command.Solve { tm = Wrap tm; _ }) ->
+    match Top.Execute.parse_interactive (Printf.sprintf "solve %d 0 := %s" hole term) with
+    | _, Some { value = Parser.Command.Command.Solve { tm = Wrap tm; _ }; _ } ->
         let (Global.Found_hole { instant; meta; termctx; ty; status; vars; beingdefined; _ }) =
           Global.find_hole hole in
         let ok = ref None in
@@ -618,14 +625,14 @@ let attempt ~(synth : bool) (hole : int) (term : string) : goal list option =
             let before = if wanted then open_hole_numbers () else [] in
             (ok :=
                Result.to_option
-               @@ Result.map (fun ((goals, _), _) -> goals)
+               @@ Result.map (fun ((goals, _, _), _) -> goals)
                @@ Control.trial
                @@ fun () ->
                let ptm = Parser.Postprocess.process vars tm in
                let ctx = Norm.eval_ctx termctx in
                let ety = Norm.eval_term (Ctx.env ctx) ty in
                Global.with_owner_of meta @@ fun () ->
-               Positivity.run_beingdefined beingdefined @@ fun () ->
+               Positivity.run ~beingdefined @@ fun () ->
                Positivity.scope @@ fun () ->
                if not synth then (
                  ignore (Check.check status ctx ptm ety);
@@ -1012,10 +1019,27 @@ let has_fields (c : Constant.t) : bool =
   | Definition { tm = `Defined tm; _ } -> kind_of tm = "record"
   | _ -> false
 
-(* The constants that Narya defines itself before any command, for its own use (those of its
-   higher observational type theory, like isBisim).  They are not offered. *)
-let builtins : string list ref = ref []
-let () = at_start := fun () -> builtins := List.map fst (symbols ())
+(* The constants that Narya defines itself when the type theory is fixed, for its own use (those
+   of its higher observational type theory, like isFibrant), under the names they have in scope.
+   They are not offered. *)
+let builtins () : string list =
+  let theirs =
+    List.concat_map
+      (fun trie ->
+        Parser.Scope.Trie.to_seq trie
+        |> Seq.filter_map (fun (_, ((data, _), ())) ->
+            match data with
+            | `Constant c -> Some c
+            | `Notation _ -> None)
+        |> List.of_seq)
+      (Option.to_list !theory_names) in
+  Parser.Scope.Trie.to_seq (Parser.Scope.get_visible ())
+  |> Seq.filter_map (fun (path, ((data, _), ())) ->
+      match data with
+      | `Constant c when List.exists (fun d -> Constant.Constant.compare c d = 0) theirs ->
+          Some (String.concat "." path)
+      | _ -> None)
+  |> List.of_seq
 
 (* The constants that have an open hole in their definitions: they fit wherever their types do,
    but stand for nothing yet. *)
@@ -1088,13 +1112,14 @@ let search ?(budget = 3.0) ?(depth = 2) (hole : int) : suggestion list =
   List.iter (fun (name, k) -> Hashtbl.replace info name k) (typed_constants ());
   (* A variable, a field or a constructor is not in the table: nothing is known of it. *)
   let key_of name = Option.value ~default:(0, Any) (Hashtbl.find_opt info name) in
+  let builtins = builtins () in
   let all_constants =
     List.filter
       (fun name ->
         is_name name
         && (not (List.mem name vars))
         && (not (List.mem name defined))
-        && not (List.mem name !builtins))
+        && not (List.mem name builtins))
       (List.sort compare (List.of_seq (Hashtbl.to_seq_keys info))) in
   (* Whether a term has a type at all where the hole is.  A name that was defined after the hole
      is not in scope there, and an application that has no type cannot be part of a term that
@@ -1409,7 +1434,7 @@ let keep_failed (text : string) : string * string =
       Origin.Origin.do_command @@ fun () ->
       let visible = Parser.Scope.get_visible () in
       let exported, _, _ =
-        Top.Execute.execute_source ~holes_allowed:false ~init_visible:visible
+        Top.Execute.execute_source ~holes_allowed:false ~block:`Interactive ~init_visible:visible
           (Origin.File.make (`Other "failed command"))
           (`String { title = None; content = text }) in
       (* A source exports what Narya defines for itself as well, which is in scope already:
@@ -1450,7 +1475,11 @@ let exec_at (doc : string) (from : int) : exec =
         match Parser.Command.Parse.final_located p with
         | Some r, _ -> fst (offsets r)
         | None, _ -> from in
-      match parse (fun () -> Parser.Command.Parse.restart_parse p src) with
+      match
+        parse (fun () ->
+            (* This fixes the type theory before parsing the command, if it depends on it. *)
+            Parser.Command.Parse.restart_parse ?before_theory:(Top.Execute.before_theory ()) p src)
+      with
       | Error d -> Parse_error { diag = d; start }
       | Ok (p, _) -> (
           match Parser.Command.Parse.final_located p with

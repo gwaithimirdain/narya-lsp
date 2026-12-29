@@ -58,9 +58,11 @@
    A worker is started with Narya's command-line options for the type theory of its file.  As in
    ProofGeneral, a file names them on its first line, in a comment:
      {` -*- narya-prog-args: ("-proofgeneral" "-parametric" "-direction" "p,rel,Br") -*- `}
-   Otherwise they come from the "parametric" setting current at that time: the [parametric] field
-   of the initialization options, or of the "narya" section in workspace/didChangeConfiguration.
-   Either way they are read when the worker starts, so a change needs narya/restart.
+   They are read when the worker starts, so a change needs narya/restart.  Narya prefers an
+   "option" command at the start of the file, which is executed like any other command.  But it
+   fixes the type theory for good, as does the first command that needs one if there is none:
+   narya/undoTo does not take that back, so processing an "option" command again, or for the
+   first time after other commands were undone, needs narya/restart too.
 
    Concurrency: one thread reads the editor's messages and one reads each worker's replies; they
    only put events in a queue.  The main thread takes the events one at a time, so nothing below
@@ -159,7 +161,6 @@ type doc = {
 }
 
 let docs : (string, doc) Hashtbl.t = Hashtbl.create 8
-let parametric = ref false
 let next_worker_id = ref 0
 
 (* The value of the "narya-prog-args" file variable, if the first line of the text sets it: the
@@ -204,10 +205,7 @@ let start_worker (doc : doc) : worker =
     | path when Filename.is_relative path -> []
     | path -> [ "--cwd"; Filename.dirname path ]
     | exception _ -> [] in
-  let narya_args =
-    match prog_args (Lsp.Text_document.text doc.text) with
-    | Some args -> args
-    | None -> if !parametric then [ "-parametric" ] else [] in
+  let narya_args = Option.value ~default:[] (prog_args (Lsp.Text_document.text doc.text)) in
   let args = [ exe; "--worker" ] @ cwd @ ("--" :: narya_args) in
   (* Close-on-exec, so that a worker doesn't inherit the pipes of the others: it would keep them
      open, and we would never see their end of file. *)
@@ -471,23 +469,13 @@ let initialize_result : Json.t =
       ("serverInfo", `Assoc [ ("name", `String "narya-lsp") ]);
     ]
 
-let set_parametric (settings : Json.t) =
-  match settings with
-  | `Assoc _ -> (
-      match member "parametric" settings with
-      | `Bool b -> parametric := b
-      | _ -> ())
-  | _ -> ()
-
 let handle_request (req : Jsonrpc.Request.t) =
   let params =
     match req.params with
     | Some p -> (p :> Json.t)
     | None -> `Assoc [] in
   match req.method_ with
-  | "initialize" ->
-      set_parametric (member "initializationOptions" params);
-      reply req.id initialize_result
+  | "initialize" -> reply req.id initialize_result
   | "shutdown" ->
       Hashtbl.iter (fun _ doc -> stop_worker doc ~reason:"The server is shutting down.") docs;
       reply req.id `Null
@@ -602,10 +590,6 @@ let handle_notification (n : Jsonrpc.Notification.t) =
           stop_worker doc ~reason:"The document was closed.";
           Hashtbl.remove docs uri
       | None -> ())
-  | Ok (ChangeConfiguration p) -> (
-      match p.settings with
-      | `Assoc _ as settings -> set_parametric (member "narya" settings)
-      | _ -> ())
   | Ok Exit ->
       Hashtbl.iter (fun _ doc -> stop_worker doc ~reason:"The server is exiting.") docs;
       exit 0
