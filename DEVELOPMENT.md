@@ -74,10 +74,10 @@ To change the Narya that is compiled in, change `server/narya-commit`.
 
 ## Continuous integration
 
-`.github/workflows/build.yml` builds the server on each of the four platforms, checks that it
+`.github/workflows/build.yml` builds the server on each of the three platforms, checks that it
 needs no library of its own, runs the tests against it there, and packages the extension. The
 packages are artifacts of the run. Pushing a tag like `v0.0.1` also makes a release of that name
-with the four packages attached.
+with the three packages attached.
 
 The macOS and Windows builds have only ever been run there: nobody has yet used the extension on
 those systems.
