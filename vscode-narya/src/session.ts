@@ -16,7 +16,7 @@ import * as vscode from "vscode";
 import { DocumentServer } from "./client";
 import { positionConverter } from "./positions";
 import { CommandResult, Diagnostic, Suggestion, SymbolKind } from "./protocol";
-import { findIdentifier, findMember } from "./highlight";
+import { findIdentifier, findMember, startsWithOption } from "./highlight";
 import { indentStart, parseHoleMarkers } from "./reformat";
 
 /** A command that has been processed, and the instants before and after it. */
@@ -102,6 +102,11 @@ export class Session {
   goals: Message[] = [];
   busy = false;
   private initialInstant?: string;
+  /**
+   * Whether the text began with an "option" command when its first command was last processed;
+   * undefined if nothing has been given to the server's Narya session yet.
+   */
+  private option?: boolean;
   private symbolTable?: { state: string; table: Promise<Record<string, SymbolKind>> };
   /** The suggestions last asked for: for which hole in which state, and what came back, if it has. */
   private suggested?: { state: string; items?: Suggestion[] };
@@ -399,6 +404,8 @@ export class Session {
   query(kind: "echo" | "synth", term: string, hole?: Hole) {
     return this.run(async () => {
       const text = `${kind}${hole ? ` in ${hole.number}` : ""} ${term}`;
+      // With nothing processed, this fixes the type theory (see beforeFirst).
+      this.option ??= false;
       const r = await this.server.command(text);
       this.response = this.commandResponse(term, r);
     });
@@ -465,6 +472,7 @@ export class Session {
 
   /** Parse and execute the next command after the frontier. */
   private async step(): Promise<StepResult> {
+    if (this.processed.length === 0) await this.beforeFirst();
     // The response is about the document as it is now, which may change before it arrives.
     const text = this.doc.getText();
     const at = positionConverter(text);
@@ -530,6 +538,20 @@ export class Session {
       await this.delimitHoles(newHoles);
     }
     return "ok";
+  }
+
+  /**
+   * Narya fixes the type theory once, by the "option" command that a file may begin with or else
+   * by the first command that needs it, and undoing does not take that back.  So when the first
+   * command is processed again, and there is or was an "option" command, Narya is started afresh.
+   */
+  private async beforeFirst() {
+    const option = startsWithOption(this.doc.getText());
+    if (this.option !== undefined && (option || this.option)) {
+      await this.server.restart();
+      this.initialInstant = undefined;
+    }
+    this.option = option;
   }
 
   /** Replace each new hole written as a bare `?` by an empty, editable `¿ʔ` region. */

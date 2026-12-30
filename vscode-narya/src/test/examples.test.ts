@@ -17,7 +17,7 @@ const skip = fs.existsSync(probe) ? false : `probe not built at ${probe}`;
 /** The codes of the errors that each example shows on purpose; "parse" marks a parse error. */
 const intended: Record<string, string[]> = {
   "basic.ny": ["E0401"],
-  "match.ny": ["E1300"],
+  "match.ny": ["E1107"],
   "mutual.ny": ["E0300"],
   "notations.ny": ["parse E0201"],
   "parse-errors.ny": ["parse E0200"],

@@ -78,9 +78,9 @@ hole with it. Each suggestion has been checked against the goal.
 | recursive | A call of the definition itself on something smaller |
 | match | A match on a variable of the context |
 
-A recursive call replaces one or more arguments by a variable that a match bound (`plus m k` in
-the `suc. k` branch) or, inside a copattern match, by a field of the argument
-(`map A B f (s .tail)`).
+A recursive call has the arguments that the definition has at the hole, with one or more replaced
+by a part of it that a match uncovered (`plus m k` in the `suc. k` branch) or, inside a copattern
+match, by a field of it (`map A B f (s .tail)`).
 
 ## Search
 
@@ -135,8 +135,18 @@ taken for it.
 
 ## Type theories
 
-HOTT is the default. A file that needs other options names them on its first line, as for
-ProofGeneral:
+HOTT is the default. A file that needs another type theory says so with an `option` command,
+before any other command:
+
+```text
+option parametric p (rel, Br) ≔ 2
+```
+
+Narya fixes the type theory once, so when this command is changed, added or removed, the
+extension starts Narya afresh for the file.
+
+Narya's command-line options can be given on the first line, as for ProofGeneral. For the type
+theory Narya has deprecated them in favour of `option`; if a file has both, they must agree.
 
 ```text
 {` -*- narya-prog-args: ("-proofgeneral" "-parametric" "-direction" "p,rel,Br") -*- `}
@@ -160,7 +170,6 @@ option that is not supported is reported in the panel.
 | --- | --- | --- |
 | `narya.autoProcess` | on | Process a file when it is opened and after each edit |
 | `narya.reformat` | on | Reformat each command as it is processed |
-| `narya.parametric` | off | Use parametricity instead of HOTT, for files without a `narya-prog-args` line |
 | `narya.serverPath` | empty | Path to another server executable; needs a window reload |
 
 "Narya: Restart Server" stops the server process of the current file, also during a long

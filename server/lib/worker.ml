@@ -175,5 +175,5 @@ let run ~args ~cwd =
       serve (fun _ ->
           failwith
             (Printf.sprintf
-               "Narya could not be started with the options [%s] (from the narya-prog-args line of the file, or the settings): %s."
+               "Narya could not be started with the options [%s] (from the narya-prog-args line of the file): %s."
                (String.concat " " args) msg))

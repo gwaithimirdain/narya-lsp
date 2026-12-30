@@ -3,7 +3,7 @@
 A VS Code extension for the [Narya](https://github.com/gwaithimirdain/narya) proof assistant.
 
 > **Experimental.** Expect major changes: Narya is changing quickly and the extension follows
-> it. There are packages for Linux (x86-64), macOS (Apple silicon and Intel) and Windows
+> it. There are packages for Linux (x86-64), macOS (Apple silicon) and Windows
 > (x86-64); only the Linux one has been used much so far.
 
 For now the extension is available only from this repository. It will also be published on the
@@ -30,7 +30,7 @@ See the [manual](MANUAL.md) for the keys, the settings and how each feature work
 
 Narya is built into the extension, so there is nothing else to install.
 
-1. Download the `.vsix` file for your platform (`linux-x64`, `darwin-arm64`, `darwin-x64` or
+1. Download the `.vsix` file for your platform (`linux-x64`, `darwin-arm64` or
    `win32-x64`) from the
    [releases page](https://github.com/gwaithimirdain/narya-lsp/releases).
 2. Run `code --install-extension narya-lsp-PLATFORM-VERSION.vsix`.

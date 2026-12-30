@@ -144,6 +144,15 @@ export function codeSegments(text: string): [number, number][] {
   return segments;
 }
 
+/** Whether the first command of [text] is an "option" command, which says what its type theory is. */
+export function startsWithOption(text: string): boolean {
+  for (const [from, to] of codeSegments(text)) {
+    const code = text.slice(from, to).trimStart();
+    if (code !== "") return identifier.exec(code)?.[0] === "option" && code.startsWith("option");
+  }
+  return false;
+}
+
 /** Every identifier in the code of [text], with where it starts. */
 export function identifiers(text: string): { start: number; word: string }[] {
   const found: { start: number; word: string }[] = [];

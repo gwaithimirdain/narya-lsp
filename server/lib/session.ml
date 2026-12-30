@@ -1,6 +1,8 @@
 (* Driving Narya as a library one command at a time, the way ProofGeneral does over a pipe, but
    with structured results.  Shared by the probe and the server. *)
 
+(* Narya's Core has an Options of its own. *)
+module Lsp_options = Options
 open Core
 
 (* A diagnostic, flattened to what an editor needs.  Ranges are byte offsets.  [hole] is the name of
@@ -91,19 +93,20 @@ let diag_json d : Yojson.Safe.t =
         | None -> `Null );
     ]
 
-(* Run when Narya has started, before any command: see [builtins]. *)
-let at_start : (unit -> unit) ref = ref (fun () -> ())
+(* What Narya defined for itself when the type theory was fixed, once it is: see [builtins]. *)
+let theory_names : Parser.Scope.trie option ref = ref None
 let current_instant () = Origin.Origin.to_string (Origin.Origin.current ())
 
-(* Install the mode theory, as narya's own main does (without one there are no universes, and
-   every file fails with "unbound variable: Type"), and start Narya in interactive mode with hole
-   numbers displayed, as in ProofGeneral mode.  [args] are Narya's command-line options for the
-   type theory (see options.ml); if they are not valid, nothing is run. *)
+(* Start Narya in interactive mode with hole numbers displayed, as in ProofGeneral mode.  [args]
+   are Narya's command-line options (see options.ml); if they are not valid, nothing is run.
+
+   The type theory is not installed here.  Narya fixes it at the first command that depends on
+   it: from the "option" command of the document, if that came first, or else from [args] or the
+   defaults (see [before_theory]).  Until then there are no universes. *)
 let setup ~(args : string list) (f : unit -> unit) : (unit, string) Result.t =
-  match Options.configure args with
+  match Lsp_options.configure args with
   | Error msg -> Error msg
-  | Ok install ->
-      install ();
+  | Ok () -> (
       (* The editor checks files that may be unsaved or half-edited, so don't leave compiled
          versions of them (or of what they import) on disk.  Existing compiled files are still
          loaded. *)
@@ -111,7 +114,12 @@ let setup ~(args : string list) (f : unit -> unit) : (unit, string) Result.t =
       (* Narya checks the options once more as it starts, those that only it can check (the names
          given to -variables, say), and reports what is wrong on stderr. *)
       match
-        Top.run_top ~install_hott:Hott.install (fun () ->
+        Top.run_top
+          ~install_hott:(fun () ->
+            let names = Hott.install () in
+            theory_names := Some names;
+            names)
+          (fun () ->
             (* Narya names the variables it has to invent (those of the term that split proposes,
                say) 𝑥, 𝑦, ...: letters that cannot be typed.  That term goes into the user's file,
                so use plain ones, unless the file names its own with -variables; Narya still keeps
@@ -123,11 +131,10 @@ let setup ~(args : string list) (f : unit -> unit) : (unit, string) Result.t =
                   variables =
                     (if !Top.variables = None then [ "x"; "y"; "z"; "w"; "u"; "v" ] else s.variables);
                 });
-            !at_start ();
             f ())
       with
       | () -> Ok ()
-      | exception Top.Exit -> Error "Narya does not accept them"
+      | exception Top.Exit -> Error "Narya does not accept them")
 
 (* Run [f] and return what echo, synth and about output during it.  By default Narya prints that
    to stdout, which would corrupt the JSON stream of a server talking over stdio, so we collect it
@@ -212,13 +219,116 @@ let reformat cmd : string =
   PPrint.ToBuffer.pretty 1.0 (Parser.Display.columns ()) buf doc;
   Buffer.contents buf
 
+(* What is known of the value of a variable, or of an argument, without computing: a variable of
+   the context, by its level; a field of one, which is what a variable of a tuple pattern stands
+   for; or a constructor applied to such things, once a match has refined it. *)
+type shape =
+  | Variable of Value.level
+  | Projection of Value.level * string
+  | Con of string * shape list
+  | Opaque
+
+let rec shape : type mode. (mode, Energy.kinetic) Value.value -> shape = function
+  | Neu { head = Live (Var { level; deg; _ }); args = Emp; _ }
+    when Option.is_some (Dim.is_id_deg deg) -> Variable level
+  | Constr (c, dim, args) -> (
+      match Dim.D.compare_zero dim with
+      | Pos _ -> Opaque
+      | Zero ->
+          Con
+            ( Core.Constr.to_string c,
+              List.map
+                (fun (Value.Modal (_, xs) : (_, _, _) Value.modal_value_cube) ->
+                  shape (Dim.CubeOf.find_top xs))
+                args ))
+  | _ -> Opaque
+
+(* What the variables of a context that can be written are, outermost first.  A match adds
+   variables at the inner end, and changes what those before them are: in the suc. k branch of a
+   match on n, n is suc. k.  So the position of a variable in this list stays the same further
+   inside, which its level does not. *)
+let shapes : type mode a b. (mode, a, b) Ctx.t -> shape list =
+ fun ctx ->
+  let one i =
+    Reporter.try_with ~fatal:(fun _ -> Opaque) @@ fun () ->
+    match Ctx.lookup ctx (i, None) with
+    | Found (Lookup { result = `Field (level, f); _ }) -> Projection (level, Field.to_string f)
+    | Found (Lookup { value; _ }) -> shape value.tm
+    | Aliased { value; _ } -> shape value.tm in
+  List.map one (Util.Bwv.to_list (Util.Bwv.all_indices (Ctx.raw_length ctx)))
+
+(* The arguments that the constant being defined has been applied to, up to the first field, as
+   positions in the context.  Narya keeps them while it checks a case tree (see Core.Status).
+   None if one of them is not the value of a variable of the context, or has a dimension. *)
+let argument_positions : type hmode mode a b any fail energy.
+    (mode, a, b) Ctx.t -> (hmode, mode, any, fail, energy) Value.apps -> int list option =
+ fun ctx apps ->
+  let rec go : type hmode mode any fail energy.
+      (hmode, mode, any, fail, energy) Value.apps -> shape list -> shape list =
+   fun apps args ->
+    match apps with
+    | Emp -> args
+    | Snoc (rest, Arg (_, xs, _)) -> (
+        match Dim.D.compare_zero (Dim.CubeOf.dim xs) with
+        | Zero -> go rest (shape (Dim.CubeOf.find_top xs).tm :: args)
+        | Pos _ -> go rest (Opaque :: args))
+    | Snoc (rest, Field _) -> go rest []
+    | Snoc (rest, Inst _) -> go rest args
+    | Act (rest, _, _) -> go rest args in
+  let known = List.mapi (fun i s -> (i, s)) (shapes ctx) in
+  (* Two arguments can have the same value; the variables are mostly in the same order. *)
+  let rec find last = function
+    | [] -> Some []
+    | Opaque :: _ -> None
+    | arg :: rest -> (
+        let same = List.filter (fun (_, s) -> s = arg) known in
+        match (List.find_opt (fun (i, _) -> i > last) same, same) with
+        | Some (i, _), _ | None, (i, _) :: _ ->
+            Option.map (fun is -> i :: is) (find (max i last) rest)
+        | None, [] -> None) in
+  find (-1) (go apps [])
+
+(* The [argument_positions] of each hole, by its number.  The status that Narya keeps with a hole
+   has the arguments only when the hole is itself a part of the case tree, and not when it is
+   inside a term, as in "suc. ?".  So they are noted while the hole is checked, from the last
+   place in the case tree that checking went through.  A hole number that is used again, after an
+   undo, is noted again. *)
+let hole_arguments : (int, int list) Hashtbl.t = Hashtbl.create 64
+
+(* Run a command, and note the arguments for the holes it makes.  Those in the solution of a hole
+   that was inside a term have the arguments of that one. *)
+let noting_arguments (cmd : Parser.Command.Command.t) (f : unit -> 'a) : 'a =
+  let outer =
+    match cmd with
+    | Solve { number; _ } -> Hashtbl.find_opt hole_arguments number
+    | _ -> None in
+  let noted = ref [] in
+  let last = ref (fun () -> outer) in
+  let handle : type mode a b s.
+      (mode, b, s) Status.status -> (mode, a, b) Ctx.t -> a Raw.check Asai.Range.located -> unit =
+   fun status ctx tm ->
+    (match status with
+    | Potential (Constant _, apps, _) -> last := fun () -> argument_positions ctx apps
+    | _ -> ());
+    match tm.value with
+    | Hole { num; _ } -> noted := (num, !last ()) :: !noted
+    | _ -> () in
+  let result = Annotate.run ~ctx:{ handle } f in
+  List.iter
+    (fun (num, arguments) ->
+      match arguments with
+      | Some positions -> Hashtbl.replace hole_arguments !num positions
+      | None -> Hashtbl.remove hole_arguments !num)
+    !noted;
+  result
+
 let execute cmd : result =
   let holes = ref [] in
   let term_offset = ref 0 in
   let (result, diags), output =
     capture_output @@ fun () ->
     collecting @@ fun () ->
-    let offset, hs = Top.Execute.execute_command cmd in
+    let offset, hs = noting_arguments cmd @@ fun () -> Top.Execute.execute_command cmd in
     let offset = Option.value ~default:0 offset in
     term_offset := offset;
     holes := List.map (fun (h, s, e) -> (h, s - offset, e - offset)) hs in
@@ -249,7 +359,7 @@ let result_fields ~before ~after r : (string * Yojson.Safe.t) list =
 (* Run a complete command given as a string, as ProofGeneral does for solve, split, echo and
    synth.  Returns the instants before and after it. *)
 let command (text : string) : (string * string * result, diag) Result.t =
-  match collecting (fun () -> Parser.Command.parse_single text) with
+  match collecting (fun () -> Top.Execute.parse_interactive text) with
   | Error d, _ -> Error d
   | Ok (_, None), _ ->
       Error
@@ -262,7 +372,7 @@ let command (text : string) : (string * string * result, diag) Result.t =
           related = None;
           file = None;
         }
-  | Ok (_, Some cmd), _ ->
+  | Ok (_, Some { value = cmd; _ }), _ ->
       let before = current_instant () in
       let r = execute cmd in
       Ok (before, current_instant (), r)
@@ -471,34 +581,37 @@ let symbols () : (string * string) list =
    that leaves holes. *)
 type suggestion = { kind : string; term : string }
 
-(* The variables of a hole's context that have names, innermost first. *)
-let hole_variables (hole : int) : string list =
+(* The variables of a hole's context, outermost first: the name of each, where that is what the
+   name means at the hole, so not if it is shadowed; and what it is. *)
+let hole_context (hole : int) : (string option * shape) list =
   Reporter.try_with ~fatal:(fun _ -> []) @@ fun () ->
-  let (Global.Found_hole { vars; _ }) = Global.find_hole hole in
-  List.rev (List.filter_map Fun.id (Util.Bwv.to_list vars))
+  let (Global.Found_hole { vars; termctx; _ }) = Global.find_hole hole in
+  let rec in_scope = function
+    | [] -> []
+    | Some x :: inner when List.mem (Some x) inner -> None :: in_scope inner
+    | x :: inner -> x :: in_scope inner in
+  List.combine (in_scope (Util.Bwv.to_list vars)) (shapes (Norm.eval_ctx termctx))
 
-(* The variables of a hole's context that have a value there: those bound by let, and those that a
-   match has replaced by a constructor, like m in the zero. branch of a match on m.  The goal
-   shows them as "m ≔ 0 : ℕ", and that is where this reads them from. *)
-let hole_defined_variables (hole : int) : string list =
-  match command (Printf.sprintf "show hole %d" hole) with
-  | Ok (_, _, r) ->
-      List.concat_map
-        (fun d ->
-          if d.hole = None then []
-          else
-            List.filter_map
-              (fun line ->
-                match String.index_opt line ' ' with
-                | Some i
-                  when String.starts_with ~prefix:" ≔ " (String.sub line i (String.length line - i))
-                  ->
-                    (* A variable of higher dimension is shown face by face: "x.0 ≔ 0 : ℕ". *)
-                    Some (List.hd (String.split_on_char '.' (String.sub line 0 i)))
-                | _ -> None)
-              (String.split_on_char '\n' d.message))
-        r.diags
-  | Error _ -> []
+(* The name of something in a context, if it has one there: the outermost if there are several. *)
+let name_of (context : (string option * shape) list) (s : shape) : string option =
+  if s = Opaque then None
+  else List.find_map (fun (name, s') -> if s' = s then name else None) context
+
+(* The variables of a hole's context that a term can use, innermost first: not those that have a
+   value, like m in a branch of a match on m, which is no longer something to compute with there,
+   nor is there anything to tell apart by matching on it.  (This leaves out the variables bound
+   by let as well.)  But a name whose value is only another variable is as good as that one, which
+   may have no other: in "match n, m [ suc. n, m ↦ ? ]" the second m stands for the first.  Each
+   variable is given under one name. *)
+let usable_variables (hole : int) : string list =
+  let context = hole_context hole in
+  List.rev
+    (List.filter_map
+       (fun (name, s) ->
+         match s with
+         | (Variable _ | Projection _) when name <> None && name_of context s = name -> name
+         | _ -> None)
+       context)
 
 (* The constants that were being defined where a hole is: the hole is part of their definitions. *)
 let hole_owners (hole : int) : string list =
@@ -605,8 +718,8 @@ let open_hole_numbers () : int list =
    Solve case of Parser.Command.execute, and has to be kept in line with it. *)
 let attempt ~(synth : bool) (hole : int) (term : string) : goal list option =
   let checked () =
-    match Parser.Command.parse_single (Printf.sprintf "solve %d 0 := %s" hole term) with
-    | _, Some (Parser.Command.Command.Solve { tm = Wrap tm; _ }) ->
+    match Top.Execute.parse_interactive (Printf.sprintf "solve %d 0 := %s" hole term) with
+    | _, Some { value = Parser.Command.Command.Solve { tm = Wrap tm; _ }; _ } ->
         let (Global.Found_hole { instant; meta; termctx; ty; status; vars; beingdefined; _ }) =
           Global.find_hole hole in
         let ok = ref None in
@@ -618,14 +731,14 @@ let attempt ~(synth : bool) (hole : int) (term : string) : goal list option =
             let before = if wanted then open_hole_numbers () else [] in
             (ok :=
                Result.to_option
-               @@ Result.map (fun ((goals, _), _) -> goals)
+               @@ Result.map (fun ((goals, _, _), _) -> goals)
                @@ Control.trial
                @@ fun () ->
                let ptm = Parser.Postprocess.process vars tm in
                let ctx = Norm.eval_ctx termctx in
                let ety = Norm.eval_term (Ctx.env ctx) ty in
                Global.with_owner_of meta @@ fun () ->
-               Positivity.run_beingdefined beingdefined @@ fun () ->
+               Positivity.run ~beingdefined @@ fun () ->
                Positivity.scope @@ fun () ->
                if not synth then (
                  ignore (Check.check status ctx ptm ety);
@@ -689,14 +802,6 @@ let goal_boundary (hole : int) : string list =
 
 let applied f n = String.concat " " (f :: List.init n (fun _ -> "?"))
 
-(* The variables of a hole's context that a term can use: not those that have a value, like m in
-   a branch of a match on m, which is no longer something to compute with there, nor is there
-   anything to tell apart by matching on it.  (This leaves out the variables bound by let as
-   well, which the goal shows alike.) *)
-let usable_variables (hole : int) : string list =
-  let defined = hole_defined_variables hole in
-  List.filter (fun x -> not (List.mem x defined)) (hole_variables hole)
-
 (* The fields of the records and codatatypes in scope, as they are written: ".fst". *)
 let fields () : string list =
   Parser.Scope.Trie.to_seq (Parser.Scope.get_visible ())
@@ -725,63 +830,6 @@ let projections ~(synths : string -> bool) ~(fields : string list) (bases : stri
     string list =
   List.concat_map (fun base -> List.filter synths (List.map (fun f -> base ^ " " ^ f) fields)) bases
 
-(* A variable in the context of a hole, as the goal shows it: "k : ℕ", "n ≔ suc. k : ℕ", or
-   "n′ ≔ suc. n : ℕ (not in scope)" for one that is shadowed.  [value] is the words of the
-   value, when the variable has one. *)
-type entry = { name : string; value : string list option; in_scope : bool }
-
-let hole_entries (hole : int) : entry list =
-  match command (Printf.sprintf "show hole %d" hole) with
-  | Ok (_, _, r) ->
-      List.concat_map
-        (fun d ->
-          if d.hole = None then []
-          else
-            let lines = String.split_on_char '\n' d.message in
-            (* The context ends at the line of dashes; a line that starts with a space continues
-               the one before it. *)
-            let rec context = function
-              | [] -> []
-              | line :: _ when String.starts_with ~prefix:"-----" line -> []
-              | line :: rest -> line :: context rest in
-            List.filter_map
-              (fun line ->
-                match String.index_opt line ' ' with
-                | Some i when i > 0 ->
-                    let rest = String.sub line i (String.length line - i) in
-                    let defined = String.starts_with ~prefix:" ≔ " rest in
-                    if not (defined || String.starts_with ~prefix:" : " rest) then None
-                    else
-                      Some
-                        {
-                          name = String.sub line 0 i;
-                          value =
-                            (if defined then
-                               (* Up to the colon before the type, which is the first one that
-                                  is not in parentheses. *)
-                               let rec upto depth = function
-                                 | [] -> []
-                                 | ":" :: _ when depth = 0 -> []
-                                 | w :: rest ->
-                                     let count c =
-                                       String.fold_left (fun n d -> if d = c then n + 1 else n) 0 w
-                                     in
-                                     w :: upto (depth + count '(' - count ')') rest in
-                               Some
-                                 (upto 0 (String.split_on_char ' ' rest)
-                                 |> List.concat_map (fun w ->
-                                     String.split_on_char ' '
-                                       (String.map
-                                          (fun c -> if c = '(' || c = ')' then ' ' else c)
-                                          w)))
-                             else None);
-                          in_scope = not (String.ends_with ~suffix:"(not in scope)" line);
-                        }
-                | _ -> None)
-              (context lines))
-        r.diags
-  | Error _ -> []
-
 (* Whether a hole is the value of a field, in a copattern match or a tuple that is part of a
    definition's case tree: where a corecursive call is guarded. *)
 let hole_under_field (hole : int) : bool =
@@ -801,89 +849,75 @@ let hole_under_field (hole : int) : bool =
 
 (* Calls of the constants being defined where a hole is, on something smaller, that fit the goal:
    recursive and corecursive calls.  Narya does not check termination, and a hole in an argument
-   is not found out by unification, so the arguments are guessed from the context, as the goal
-   shows it.  A variable that a match has given a value, like n in "n ≔ suc. k", was an argument,
-   and the variables in its value (k) are smaller than it; they are not arguments themselves.
-   So a call is the constant applied to the arguments, some of them replaced by a smaller
-   variable, or, when the hole is the value of a field, by a field of the argument, as in
-   "map A B f (s .tail)".  At least one is replaced, and the call has to check against the goal.
-
-   This takes the variables to be the constant's arguments in order, which they are unless
-   something else was bound first.  Then the calls do not check, and nothing is proposed. *)
+   is not found out by unification, so the arguments are given.  They are those that the constant
+   has where the hole is (see [hole_arguments]), some of them replaced by something smaller.  An
+   argument that a match has refined is a constructor there, and what is inside that is smaller:
+   k, when n is suc. k.  When the hole is the value of a field, a field of the argument is too, as
+   in "map A B f (s .tail)".  At least one is replaced, and the call has to check against the
+   goal. *)
 let recursive_calls (hole : int) : string list =
-  let entries = hole_entries hole in
-  if List.exists (fun e -> String.contains e.name '.') entries then []
-  else
-    (* A variable bound by let has a value as well, "k ≔ suc. n", but there n was bound before
-       k, while a match binds the variables of its pattern after the one it matches on.  A
-       variable that is shadowed was bound before whatever shadows it. *)
-    let bound = List.rev (hole_variables hole) in
-    let position x =
-      let rec go i last = function
-        | [] -> last
-        | y :: rest -> go (i + 1) (if y = x then i else last) rest in
-      go 0 (-1) bound in
-    let smaller_than (e : entry) : string list =
-      match e.value with
-      | None -> []
-      | Some words ->
-          List.filter_map
-            (fun (v : entry) ->
-              if
-                v.in_scope
-                && v.value = None
-                && List.mem v.name words
-                && ((not e.in_scope) || position v.name > position e.name)
-              then Some v.name
-              else None)
-            entries in
-    let smaller = List.concat_map smaller_than entries in
-    let arguments = List.filter (fun e -> not (List.mem e.name smaller)) entries in
-    let synths = would_synth hole and solves = would_solve hole in
-    let fields = if hole_under_field hole then fields () else [] in
-    (* What can stand for an argument, and whether that is the argument itself. *)
-    let choices (e : entry) : (string * bool) list =
-      (if e.in_scope then [ (e.name, false) ] else [])
-      @ List.map (fun v -> (v, true)) (smaller_than e)
-      @
-      if e.in_scope then
-        List.filter_map
-          (fun f ->
-            let term = e.name ^ " " ^ f in
-            if synths term then Some ("(" ^ term ^ ")", true) else None)
-          fields
-      else [] in
-    let rec take n = function
-      | x :: rest when n > 0 -> x :: take (n - 1) rest
-      | _ -> [] in
-    (* All the ways to choose, up to [limit] of them. *)
-    let limit = 64 in
-    let rec calls = function
-      | [] -> [ ([], false) ]
-      | e :: rest ->
-          let tails = calls rest in
-          take limit
-            (List.concat_map
-               (fun (term, changed) ->
-                 List.map (fun (terms, c) -> (term :: terms, changed || c)) tails)
-               (choices e)) in
-    List.concat_map
-      (fun owner ->
-        if not (is_name owner) then []
-        else
-          let arity =
-            List.find_opt
-              (fun n -> synths (applied owner n))
-              (List.rev (List.init (List.length arguments) (fun i -> i + 1))) in
-          match arity with
-          | None -> []
-          | Some n ->
-              List.filter_map
-                (fun (terms, changed) ->
-                  let term = String.concat " " (owner :: terms) in
-                  if changed && solves term then Some term else None)
-                (calls (take n arguments)))
-      (hole_owners hole)
+  let context = hole_context hole in
+  let wrap x = if String.contains x ' ' then "(" ^ x ^ ")" else x in
+  (* How something is written where the hole is, if it can be: by its name, or else, for a
+     constructor, by what it is applied to. *)
+  let rec written (s : shape) : string option =
+    match (name_of context s, s) with
+    | Some x, _ -> Some x
+    | None, Con (c, args) ->
+        let args = List.map written args in
+        if List.mem None args then None
+        else Some (wrap (String.concat " " ((c ^ ".") :: List.filter_map Fun.id args)))
+    | None, _ -> None in
+  (* What is inside a constructor. *)
+  let rec inside = function
+    | Con (_, args) -> args @ List.concat_map inside args
+    | _ -> [] in
+  let synths = would_synth hole and solves = would_solve hole in
+  let fields = if hole_under_field hole then fields () else [] in
+  (* What can stand for an argument, and whether that is something smaller. *)
+  let choices (position : int) : (string * bool) list =
+    let name, s = List.nth context position in
+    let own = Option.to_list (if name <> None then name else written s) in
+    let smaller = List.filter_map written (List.sort_uniq compare (inside s)) in
+    List.map (fun x -> (x, false)) own
+    @ List.map (fun x -> (x, true)) smaller
+    @ List.map (fun x -> (wrap x, true)) (projections ~synths ~fields own) in
+  let rec take n = function
+    | x :: rest when n > 0 -> x :: take (n - 1) rest
+    | _ -> [] in
+  (* All the ways to choose, up to [limit] of them. *)
+  let limit = 64 in
+  let rec calls = function
+    | [] -> [ ([], false) ]
+    | position :: rest ->
+        let tails = calls rest in
+        take limit
+          (List.concat_map
+             (fun (term, changed) ->
+               List.map (fun (terms, c) -> (term :: terms, changed || c)) tails)
+             (choices position)) in
+  match Hashtbl.find_opt hole_arguments hole with
+  | None -> []
+  | Some arguments when List.exists (fun i -> i >= List.length context) arguments -> []
+  | Some arguments ->
+      List.concat_map
+        (fun owner ->
+          if not (is_name owner) then []
+          else
+            (* Another constant of a mutual definition may take fewer. *)
+            let arity =
+              List.find_opt
+                (fun n -> synths (applied owner n))
+                (List.rev (List.init (List.length arguments) (fun i -> i + 1))) in
+            match arity with
+            | None -> []
+            | Some n ->
+                List.filter_map
+                  (fun (terms, changed) ->
+                    let term = String.concat " " (owner :: terms) in
+                    if changed && solves term then Some term else None)
+                  (calls (take n arguments)))
+        (hole_owners hole)
 
 (* Suggestions are collected in the order they are found, each term once. *)
 (* The term that the split command proposes for a hole: on "_" what the goal's type calls for, on
@@ -1012,10 +1046,27 @@ let has_fields (c : Constant.t) : bool =
   | Definition { tm = `Defined tm; _ } -> kind_of tm = "record"
   | _ -> false
 
-(* The constants that Narya defines itself before any command, for its own use (those of its
-   higher observational type theory, like isBisim).  They are not offered. *)
-let builtins : string list ref = ref []
-let () = at_start := fun () -> builtins := List.map fst (symbols ())
+(* The constants that Narya defines itself when the type theory is fixed, for its own use (those
+   of its higher observational type theory, like isFibrant), under the names they have in scope.
+   They are not offered. *)
+let builtins () : string list =
+  let theirs =
+    List.concat_map
+      (fun trie ->
+        Parser.Scope.Trie.to_seq trie
+        |> Seq.filter_map (fun (_, ((data, _), ())) ->
+            match data with
+            | `Constant c -> Some c
+            | `Notation _ -> None)
+        |> List.of_seq)
+      (Option.to_list !theory_names) in
+  Parser.Scope.Trie.to_seq (Parser.Scope.get_visible ())
+  |> Seq.filter_map (fun (path, ((data, _), ())) ->
+      match data with
+      | `Constant c when List.exists (fun d -> Constant.Constant.compare c d = 0) theirs ->
+          Some (String.concat "." path)
+      | _ -> None)
+  |> List.of_seq
 
 (* The constants that have an open hole in their definitions: they fit wherever their types do,
    but stand for nothing yet. *)
@@ -1081,20 +1132,17 @@ let search ?(budget = 3.0) ?(depth = 2) (hole : int) : suggestion list =
   let in_time () = Sys.time () < !deadline in
   let add, found = collector () in
   let vars = usable_variables hole in
-  let defined = hole_defined_variables hole in
+  let bound_here = List.filter_map fst (hole_context hole) in
   let owners = hole_owners hole in
   let goal = hole_goal hole in
   let info = Hashtbl.create 64 in
   List.iter (fun (name, k) -> Hashtbl.replace info name k) (typed_constants ());
   (* A variable, a field or a constructor is not in the table: nothing is known of it. *)
   let key_of name = Option.value ~default:(0, Any) (Hashtbl.find_opt info name) in
+  let builtins = builtins () in
   let all_constants =
     List.filter
-      (fun name ->
-        is_name name
-        && (not (List.mem name vars))
-        && (not (List.mem name defined))
-        && not (List.mem name !builtins))
+      (fun name -> is_name name && (not (List.mem name bound_here)) && not (List.mem name builtins))
       (List.sort compare (List.of_seq (Hashtbl.to_seq_keys info))) in
   (* Whether a term has a type at all where the hole is.  A name that was defined after the hole
      is not in scope there, and an application that has no type cannot be part of a term that
@@ -1409,7 +1457,7 @@ let keep_failed (text : string) : string * string =
       Origin.Origin.do_command @@ fun () ->
       let visible = Parser.Scope.get_visible () in
       let exported, _, _ =
-        Top.Execute.execute_source ~holes_allowed:false ~init_visible:visible
+        Top.Execute.execute_source ~holes_allowed:false ~block:`Interactive ~init_visible:visible
           (Origin.File.make (`Other "failed command"))
           (`String { title = None; content = text }) in
       (* A source exports what Narya defines for itself as well, which is in scope already:
@@ -1450,7 +1498,11 @@ let exec_at (doc : string) (from : int) : exec =
         match Parser.Command.Parse.final_located p with
         | Some r, _ -> fst (offsets r)
         | None, _ -> from in
-      match parse (fun () -> Parser.Command.Parse.restart_parse p src) with
+      match
+        parse (fun () ->
+            (* This fixes the type theory before parsing the command, if it depends on it. *)
+            Parser.Command.Parse.restart_parse ?before_theory:(Top.Execute.before_theory ()) p src)
+      with
       | Error d -> Parse_error { diag = d; start }
       | Ok (p, _) -> (
           match Parser.Command.Parse.final_located p with

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { codeSegments, findIdentifier, findMember, goal, identifiers, typeHead, identifier, message, term } from "../highlight";
+import { codeSegments, findIdentifier, findMember, goal, identifiers, startsWithOption, typeHead, identifier, message, term } from "../highlight";
 
 const s = (kind: string, text: string) => `<span class="t-${kind}">${text}</span>`;
 
@@ -90,4 +90,13 @@ test("the head of a type is the first name after its last arrow outside brackets
   assert.equal(typeHead("(f : A → B) → (isEquiv A B f)"), "isEquiv");
   // The universe has no definition to go to.
   assert.equal(typeHead("(A : Type) → Type"), undefined);
+});
+
+test("an option command is recognized only as the first command", () => {
+  assert.equal(startsWithOption("option parametric p (rel, Br) ≔ 2\n"), true);
+  assert.equal(startsWithOption("{` a comment `}\n\n` and another\n  option dtt\n"), true);
+  assert.equal(startsWithOption("axiom A : Type\n\noption dtt\n"), false);
+  assert.equal(startsWithOption("` option dtt\n"), false);
+  assert.equal(startsWithOption("optional"), false);
+  assert.equal(startsWithOption(""), false);
 });

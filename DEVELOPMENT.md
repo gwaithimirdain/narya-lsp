@@ -74,10 +74,10 @@ To change the Narya that is compiled in, change `server/narya-commit`.
 
 ## Continuous integration
 
-`.github/workflows/build.yml` builds the server on each of the four platforms, checks that it
+`.github/workflows/build.yml` builds the server on each of the three platforms, checks that it
 needs no library of its own, runs the tests against it there, and packages the extension. The
 packages are artifacts of the run. Pushing a tag like `v0.0.1` also makes a release of that name
-with the four packages attached.
+with the three packages attached.
 
 The macOS and Windows builds have only ever been run there: nobody has yet used the extension on
 those systems.
@@ -85,7 +85,7 @@ those systems.
 ## Keeping in step with Narya
 
 narya-lsp is built against one commit of Narya, named in `server/narya-commit`, and parts of it
-follow Narya's own code: `server/lib/options.ml` is a copy of the options of `bin/narya.ml`,
+follow Narya's own code: `server/lib/options.ml` follows the options of `bin/narya.ml`,
 `attempt` in `server/lib/session.ml` follows the `solve` command, the grammar follows
 ProofGeneral's highlighting rules. When Narya changes, these can fall behind without any test
 failing.
@@ -125,7 +125,7 @@ own tests (`test/black`). They are not packaged with the extension.
 | `stream.ny` | Codata, copattern matching, corecursion, bisimulations |
 | `sigma.ny` | Records, tuples, eta-conversion, symmetry of squares |
 | `transport.ny` | HOTT: transport along an identification of types, `glue` |
-| `gel.ny` | Parametricity, with a `narya-prog-args` line |
+| `gel.ny` | Parametricity, with an `option` command |
 | `notations.ny` | User-defined notations |
 | `holes.ny` | Definitions left as holes, for solve, split, suggestions and search |
 | `imports.ny` | Importing `lib.ny` |
@@ -137,7 +137,7 @@ own tests (`test/black`). They are not packaged with the extension.
 instants before and after it, its errors, output and holes.
 
 - `--recheck-from K` undoes back to command K and processes again from there.
-- Narya's options go after `--`: `probe.sh gel.ny -- -parametric`.
+- Narya's options go after `--`: `probe.sh basic.ny -- -ascii`.
 
 ```text
 ✓ #0 [137-151] t0→1  axiom A : Type

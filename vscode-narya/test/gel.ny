@@ -1,13 +1,14 @@
-{` -*- narya-prog-args: ("-proofgeneral" "-parametric") -*- `}
-
-{` Parametricity instead of HOTT: the first line of this file asks for Narya's -parametric
-   option, as for ProofGeneral.  It is read when the file's processing starts; after changing
-   it, use "Narya: Restart".
+{` Parametricity, beside HOTT: the "option" command, which has to come before any other, adds
+   a direction of parametricity p to the type theory, with rel for its reflexivity and Br for
+   its bridge types, of arity 2.  The type theory is fixed from then on; after changing the
+   command, use "Narya: Restart".
    Adapted from Narya's test/black/gel.t/gel.ny. `}
 
-{` With parametricity, Gel can be defined: a record type that is an identification of types. `}
+option parametric p (rel, Br) ≔ 2
 
-def Gel (A B : Type) (R : A → B → Type) : Id Type A B ≔ sig (
+{` With parametricity, Gel can be defined: a record type that is a bridge between types. `}
+
+def Gel (A B : Type) (R : A → B → Type) : Br Type A B ≔ sig (
   a .ungel : R a.0 a.1 )
 
 axiom A : Type
@@ -32,7 +33,7 @@ echo g .ungel
 
 axiom M : Gel A B R a b
 
-def eta : Id (Gel A B R a b) M (ungel ≔ M .ungel) ≔ refl M
+def eta : Br (Gel A B R a b) M (ungel ≔ M .ungel) ≔ rel M
 
 {` A hole in a Gel type splits into a tuple, like any record. `}
 

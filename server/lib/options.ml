@@ -2,276 +2,32 @@
    displays terms.  ProofGeneral gets them from the "narya-prog-args" file variable on the first
    line of a file, and so do we (see coordinator.ml).
 
-   Narya defines these options in its executable (bin/narya.ml), not in its libraries, so this is a
-   copy of that part of it, as of Narya 2e084472 (the commit in ../narya-commit): the flags, which
-   mode theory each selects, and the checks on their combinations.  It goes stale when Narya adds
-   a mode theory or an option.
+   Narya defines these options in its executable (bin/narya.ml), not in its libraries, so this
+   follows that part of it, as of Narya 1875d0ec (the commit in ../narya-commit).  The options
+   are set through the same functions of Narya's Top as there, and the mode theories come from
+   Narya's own list (Modal.Theories), so a new mode theory needs nothing here; a new option does.
+
+   The options for the type theory are deprecated in Narya: a file now says what its type theory
+   is with an "option" command at its start.  They are still taken, and Narya warns of them as it
+   does for its own executable.  They only give the type theory when the file has no "option"
+   command, and have to agree with it when it has one.  Narya checks them when the type theory is
+   fixed, before the first command that depends on it; what can be checked from the options
+   alone is checked here, so that the file is refused before anything is processed.
 
    The options that say what the narya executable is to do are not taken: which files to load and
    whether to reformat them, the interactive modes, -version, and those Narya keeps for its own
    tests. *)
 
-type mode_theory = {
-  install : string list -> string list -> string list -> unit;
-  (* Whether it needs -parametric. *)
-  parametric : bool;
-  (* Whether it allows -external: not at all, with -arity 1, or always. *)
-  external_ok : [ `None | `One | `Any ];
-  (* Whether it needs -arity 1. *)
-  arity_one : bool;
-}
-
-let dtt =
-  {
-    install = Modal.Tconn.install (module Modal.Tconn.Discrete);
-    parametric = true;
-    external_ok = `One;
-    arity_one = true;
-  }
-
-let mode_theories : (string * mode_theory) list =
-  [
-    ( "-coreflector",
-      {
-        install = Modal.Coreflector.install (module Modal.Coreflector.Ordinary);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-crisp",
-      {
-        install = Modal.Coreflector.install (module Modal.Coreflector.Ordinary);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-discrete-coreflector",
-      {
-        install = Modal.Coreflector.install (module Modal.Coreflector.Discrete);
-        parametric = true;
-        external_ok = `One;
-        arity_one = false;
-      } );
-    ( "-comonad",
-      {
-        install = Modal.Comonad.install (module Modal.Comonad.Ordinary);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-discrete-comonad",
-      {
-        install = Modal.Comonad.install (module Modal.Comonad.Discrete);
-        parametric = true;
-        external_ok = `Any;
-        arity_one = false;
-      } );
-    ( "-monad",
-      {
-        install = Modal.Monad_theory.install;
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-reflector",
-      {
-        install = Modal.Reflector.install;
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-spatial",
-      {
-        install = Modal.Spatial.install (module Modal.Spatial.Ordinary);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-discrete-spatial",
-      {
-        install = Modal.Spatial.install (module Modal.Spatial.Discrete);
-        parametric = true;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-functor",
-      {
-        install = Modal.Functor.install (module Modal.Functor.Ordinary);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-transparent-functor",
-      {
-        install = Modal.Functor.install (module Modal.Functor.Transparent);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-discrete-functor",
-      {
-        install = Modal.Functor.install (module Modal.Functor.Discrete);
-        parametric = true;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-composable-functors",
-      {
-        install = Modal.Composable_functors.install;
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-transformation",
-      {
-        install = Modal.Transformation.install;
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-composable-transformations",
-      {
-        install = Modal.Composable_transformations.install;
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-interchange",
-      {
-        install = Modal.Interchange.install;
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-adjunction",
-      {
-        install = Modal.Adjunction.install (module Modal.Adjunction.Ordinary);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-discrete-adjunction",
-      {
-        install = Modal.Adjunction.install (module Modal.Adjunction.Discrete);
-        parametric = true;
-        external_ok = `Any;
-        arity_one = false;
-      } );
-    ( "-coreflection",
-      {
-        install = Modal.Coreflection.install (module Modal.Coreflection.Ordinary);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-discrete-coreflection",
-      {
-        install = Modal.Coreflection.install (module Modal.Coreflection.Discrete);
-        parametric = true;
-        external_ok = `One;
-        arity_one = false;
-      } );
-    ( "-guarded",
-      {
-        install = Modal.Guarded.install;
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-local",
-      {
-        install = Modal.Local.install (module Modal.Local.Ordinary);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-discrete-local",
-      {
-        install = Modal.Local.install (module Modal.Local.Discrete);
-        parametric = true;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-inconsistent-local",
-      {
-        install = Modal.Local.install (module Modal.Local.Inconsistent);
-        parametric = true;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-tconn",
-      {
-        install = Modal.Tconn.install (module Modal.Tconn.Ordinary);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-discrete-tconn",
-      {
-        install = Modal.Tconn.install (module Modal.Tconn.Discrete);
-        parametric = true;
-        external_ok = `One;
-        arity_one = true;
-      } );
-    ( "-cospatial",
-      {
-        install = Modal.Cospatial.install (module Modal.Cospatial.Ordinary);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-discrete-cospatial",
-      {
-        install = Modal.Cospatial.install (module Modal.Cospatial.Discrete);
-        parametric = true;
-        external_ok = `One;
-        arity_one = true;
-      } );
-    ( "-ambiflector",
-      {
-        install = Modal.Ambiflector.install (module Modal.Ambiflector.Ordinary);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-discrete-ambiflector",
-      {
-        install = Modal.Ambiflector.install (module Modal.Ambiflector.Discrete);
-        parametric = true;
-        external_ok = `None;
-        arity_one = true;
-      } );
-    ( "-ambiflection",
-      {
-        install = Modal.Ambiflection.install (module Modal.Ambiflection.Ordinary);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-discrete-ambiflection",
-      {
-        install = Modal.Ambiflection.install (module Modal.Ambiflection.Discrete);
-        parametric = true;
-        external_ok = `None;
-        arity_one = true;
-      } );
-    ( "-gwpt",
-      {
-        install = Modal.Gwpt.install (module Modal.Gwpt.Ordinary);
-        parametric = false;
-        external_ok = `None;
-        arity_one = false;
-      } );
-    ( "-discrete-gwpt",
-      {
-        install = Modal.Gwpt.install (module Modal.Gwpt.Discrete);
-        parametric = true;
-        external_ok = `Any;
-        arity_one = false;
-      } );
-  ]
-
-let names str = List.filter (fun x -> x <> "") (String.split_on_char ',' str)
+(* The options that select a mode theory: for each mode theory of Narya, the option named after
+   it and those named after its other names. *)
+let mode_theories : (string * Modal.Theories.name) list =
+  List.concat_map
+    (fun (e : Modal.Theories.entry) ->
+      if e.name = Modal.Theories.trivial then []
+      else
+        ("-" ^ e.flag, e.name)
+        :: List.map (fun alias -> ("-" ^ String.concat "-" alias, e.name)) e.aliases)
+    Modal.Theories.all
 
 (* The options that set a flag and nothing else. *)
 let flags : (string * bool ref * bool) list =
@@ -286,11 +42,8 @@ let flags : (string * bool ref * bool) list =
     ("-show-modes", Top.show_modes, true);
     ("-unicode", Top.unicode, true);
     ("-ascii", Top.unicode, false);
-    ("-parametric", Top.hott, false);
     (* Deprecated: HOTT is the default.  Narya warns, and so it does here, on stderr. *)
     ("-hott", Top.hott_deprecated, true);
-    ("-internal", Top.internal, true);
-    ("-external", Top.internal, false);
     ("-source-only", Top.source_only, true);
     (* Always set here (see Session.setup). *)
     ("-no-write-compiled", Top.no_write_compiled, true);
@@ -299,15 +52,26 @@ let flags : (string * bool ref * bool) list =
     ("-v", Top.verbose, true);
   ]
 
-(* Set Narya's flags from the options, and return how to install the mode theory. *)
-let configure (args : string list) : (unit -> unit, string) Result.t =
+(* What Narya reports when it is given [f] to run, as text, if it fails. *)
+let reported (f : unit -> unit) : (unit, string) Result.t =
+  let text (d : Core.Reporter.Code.t Asai.Diagnostic.t) =
+    String.concat " " (String.split_on_char '\n' (Format.asprintf "%t" d.explanation.value)) in
+  Core.Reporter.run ~emit:ignore ~mortal:ignore
+    ~fatal:(fun _ d -> Error (text d))
+    (fun () -> Ok (f ()))
+
+(* Set Narya's flags from the options.  Narya fixes the type theory later, from these and from
+   the "option" command of the file (see Session.setup). *)
+let configure (args : string list) : (unit, string) Result.t =
   let theory = ref None in
-  let modes = ref [] and modalities = ref [] and modalcells = ref [] in
+  let deprecated name = Top.note_deprecated_flag name in
   let select name t rest go =
     match !theory with
-    | Some (other, _) -> Error (Printf.sprintf "%s and %s both select a mode theory" other name)
+    | Some other -> Error (Printf.sprintf "%s and %s both select a mode theory" other name)
     | None ->
-        theory := Some (name, t);
+        theory := Some name;
+        deprecated name;
+        Top.set_theory t;
         go rest in
   let rec go = function
     | [] -> Ok ()
@@ -316,13 +80,27 @@ let configure (args : string list) : (unit -> unit, string) Result.t =
     | "-arity" :: n :: rest -> (
         match int_of_string_opt n with
         | Some n ->
-            Top.arity := n;
+            deprecated "-arity";
+            Top.set_arity n;
             go rest
         | None -> Error ("invalid arity: " ^ n))
     | "-direction" :: names :: rest -> (
+        deprecated "-direction";
         match Top.set_refls names with
         | () -> go rest
         | exception Failure msg -> Error msg)
+    | "-internal" :: rest ->
+        deprecated "-internal";
+        Top.set_internal true;
+        go rest
+    | "-external" :: rest ->
+        deprecated "-external";
+        Top.set_internal false;
+        go rest
+    | "-parametric" :: rest ->
+        deprecated "-parametric";
+        Top.set_parametric ();
+        go rest
     | "-display-size" :: n :: rest -> (
         match (n, int_of_string_opt n) with
         | ("∞" | "infinity"), _ ->
@@ -339,20 +117,22 @@ let configure (args : string list) : (unit -> unit, string) Result.t =
         Error "-discreteness has been removed; use discrete modalities instead"
     | "-dtt" :: rest ->
         (* An abbreviation for -parametric -arity 1 -direction d -external -discrete-tconn. *)
-        Top.hott := false;
-        Top.arity := 1;
-        Top.refl_char := 'd';
-        Top.refl_names := [];
-        Top.internal := false;
-        select "-dtt" dtt rest go
+        Top.set_parametric ();
+        Top.set_arity 1;
+        Top.set_refls "d";
+        Top.set_internal false;
+        select "-dtt" [ "discrete"; "tconn" ] rest go
     | "-modes" :: str :: rest ->
-        modes := names str;
+        deprecated "-modes";
+        Top.set_names (fun (o : Core.Options.t) xs -> { o with modes = xs }) str;
         go rest
     | "-modalities" :: str :: rest ->
-        modalities := names str;
+        deprecated "-modalities";
+        Top.set_names (fun (o : Core.Options.t) xs -> { o with modalities = xs }) str;
         go rest
     | "-modalcells" :: str :: rest ->
-        modalcells := names str;
+        deprecated "-modalcells";
+        Top.set_names (fun (o : Core.Options.t) xs -> { o with modalcells = xs }) str;
         go rest
     | [
         (( "-arity"
@@ -373,29 +153,24 @@ let configure (args : string list) : (unit -> unit, string) Result.t =
             go rest
         | None, Some t -> select option t rest go
         | None, None ->
-            Error (Printf.sprintf "the Narya option %s is not supported by narya-lsp" option))
-  in
+            Error (Printf.sprintf "the Narya option %s is not supported by narya-lsp" option)) in
   match go args with
   | Error msg -> Error msg
   | Ok () -> (
-      let name, t =
-        match !theory with
-        | Some (name, t) -> (name, Some t)
-        | None -> ("", None) in
-      let external_ok = Option.fold ~none:`None ~some:(fun t -> t.external_ok) t in
-      match () with
-      | () when !Top.hott && Option.fold ~none:false ~some:(fun t -> t.parametric) t ->
-          Error (name ^ " requires -parametric")
-      | () when (not !Top.internal) && !Top.hott -> Error "-external requires -parametric"
-      | () when (not !Top.internal) && external_ok = `None ->
-          Error "-external requires a compatible mode theory"
-      | () when (not !Top.internal) && external_ok = `One && !Top.arity <> 1 ->
-          Error (name ^ " and -external require -arity 1")
-      | () when Option.fold ~none:false ~some:(fun t -> t.arity_one) t && !Top.arity <> 1 ->
-          Error (name ^ " requires -arity 1")
-      | () ->
-          let install =
-            match t with
-            | Some t -> t.install
-            | None -> Modal.Trivial.install in
-          Ok (fun () -> install !modes !modalities !modalcells))
+      (* Narya makes one direction of parametricity out of -parametric, -arity, -direction,
+         -internal and -external as it starts (Top.run_top), and stops with a message on stderr
+         if they do not go together.  The same is done here first, for the message. *)
+      match reported Top.cmdline_direction with
+      | Error msg -> Error msg
+      | Ok () -> (
+          (* The direction is added to the options now: Narya is not to add it again. *)
+          Top.parametric_flag := false;
+          Top.arity_flag := None;
+          Top.direction_flag := None;
+          Top.internal_flag := None;
+          match Option.map Core.Options.complete !Top.cmdline_options with
+          | None -> Ok ()
+          | Some options -> (
+              match Core.Options.validate options with
+              | Ok () -> Ok ()
+              | Error msgs -> Error (String.concat "; " msgs))))
